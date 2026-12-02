@@ -71,7 +71,7 @@
 						<dt class="text-gray-500">Last SSO login</dt>
 						<dd class="mt-0.5 font-medium text-gray-900 mb-0">
 							@if ($_account->last_login_ip)
-								<span class="font-mono text-sm sm:text-base">{{ $_account->last_login_ip }}</span>
+								<span class="font-mono text-sm sm:text-base break-all">{{ $_account->last_login_ip }}</span>
 							@else
 								<span class="text-gray-500 italic">No login history available</span>
 							@endif
