@@ -90,7 +90,7 @@
     "filament/notifications": "^5.12.1",
     "guzzlehttp/guzzle": "^7.17.0",
     "laravel/fortify": "^1.42.0",
-    "laravel/framework": "12.72.0",
+    "laravel/framework": "12.74.0",
     "laravel/helpers": "^1.10.0",
     "laravel/horizon": "^5.52.0",
     "laravel/passport": "^12.4.3",

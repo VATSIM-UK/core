@@ -119,10 +119,20 @@
       ]
     },
     {
-      "description": "PHP stays on 8.4 (composer constraint and devcontainer image); bump by hand",
+      "description": "PHP stays on 8.4 (composer requirement); bump by hand. Composer's php dep has packageName containerbase/php-prebuild, so match on depName",
+      "enabled": false,
+      "matchDepNames": [
+        "php"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ]
+    },
+    {
+      "description": "PHP devcontainer image stays on 8.4; bump by hand",
       "enabled": false,
       "matchPackageNames": [
-        "php",
         "mcr.microsoft.com/devcontainers/php"
       ],
       "matchUpdateTypes": [
