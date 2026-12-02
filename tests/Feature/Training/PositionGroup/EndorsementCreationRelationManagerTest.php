@@ -35,7 +35,7 @@ class EndorsementCreationRelationManagerTest extends BaseTrainingPanelTestCase
         Livewire::test(MembershipEndorsementRelationManager::class, ['ownerRecord' => $positionGroup, 'pageClass' => ViewWaitingList::class])
             ->assertTableActionExists('create')
             ->callTableAction('create', data: [
-                'account_id' => $accountToEndorse->id,
+                'account_id' => (string) $accountToEndorse->id,
             ]);
 
         $this->assertDatabaseHas('mship_account_endorsement', [

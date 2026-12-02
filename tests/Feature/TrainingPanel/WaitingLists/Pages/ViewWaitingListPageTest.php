@@ -59,7 +59,7 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => $accountToAdd->id,
+                'account_id' => (string) $accountToAdd->id,
             ]);
 
         $this->assertDatabaseHas('training_waiting_list_account', [
@@ -84,7 +84,7 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
 
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => $accountToAdd->id,
+                'account_id' => (string) $accountToAdd->id,
             ])
             ->assertHasActionErrors(['account_id']);
     }
@@ -102,7 +102,7 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => $accountToAdd->id,
+                'account_id' => (string) $accountToAdd->id,
             ])
             ->assertHasActionErrors(['account_id']);
 
@@ -145,7 +145,7 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => $accountToAdd->id,
+                'account_id' => (string) $accountToAdd->id,
                 'join_date' => '2020-01-01',
             ]);
 
@@ -173,7 +173,7 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => $accountToAdd->id,
+                'account_id' => (string) $accountToAdd->id,
             ]);
 
         $this->assertTrue($waitingList->includesAccount($accountToAdd->id));
@@ -200,7 +200,7 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => $accountToAdd->id,
+                'account_id' => (string) $accountToAdd->id,
                 'join_date' => '1970-01-01',
             ])
             ->assertHasActionErrors(['join_date']);
