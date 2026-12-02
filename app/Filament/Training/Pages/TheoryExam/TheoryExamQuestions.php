@@ -155,9 +155,9 @@ class TheoryExamQuestions extends Page implements HasTable
                     ->modalSubmitActionLabel('Update Question')
                     ->fillForm(fn ($record) => [
                         ...$record->toArray(),
-                        'added_by' => $record->added_by_member?->account?->name ?? $record->add_by,
+                        'added_by' => $record->added_by_member?->account?->name ?? (string) $record->add_by,
                         'added_date' => $record->add_date ? Carbon::parse($record->add_date)->toPanelDate() : null, // Date only (stored in db like this, not sure why)
-                        'edited_by' => $record->edited_by_member?->account?->name ?? $record->edit_by,
+                        'edited_by' => $record->edited_by_member?->account?->name ?? (string) $record->edit_by,
                         'edited_date' => $record->edit_date ? Carbon::parse($record->edit_date)->toPanelDateTime() : null,
                     ])
                     ->action(function (array $data, $record, $action) {
