@@ -119,7 +119,7 @@
       ]
     },
     {
-      "description": "PHP stays on 8.4 (composer requirement); bump by hand. Composer's php dep has packageName containerbase/php-prebuild, so match on depName",
+      "description": "PHP stays on 8.4",
       "enabled": false,
       "matchDepNames": [
         "php"
@@ -130,10 +130,24 @@
       ]
     },
     {
-      "description": "PHP devcontainer image stays on 8.4; bump by hand",
+      "description": "PHP devcontainer image stays on 8.4",
       "enabled": false,
       "matchPackageNames": [
         "mcr.microsoft.com/devcontainers/php"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ]
+    },
+    {
+      "description": "Waiting for Laravel 13",
+      "enabled": false,
+      "matchPackageNames": [
+        "league/oauth2-client",
+        "spatie/laravel-ignition",
+        "symfony/mailgun-mailer",
+        "symfony/translation"
       ],
       "matchUpdateTypes": [
         "minor",
