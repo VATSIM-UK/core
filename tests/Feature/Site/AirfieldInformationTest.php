@@ -63,4 +63,23 @@ class AirfieldInformationTest extends TestCase
             ->assertDontSee('<script>alert(2)</script>', false)
             ->assertDontSee('javascript:alert(3)', false);
     }
+
+    #[Test]
+    public function it_emits_open_graph_metadata_for_the_airport()
+    {
+        $airport = factory(Airport::class)->create([
+            'icao' => 'EGLL',
+            'name' => 'Heathrow',
+            'description' => '<p>The busiest airport in the United Kingdom &amp; Europe.</p>',
+        ]);
+
+        $this->mock(UKCP::class, function (MockInterface $mock) {
+            $mock->shouldReceive('getStandStatus')->andReturn([]);
+        });
+
+        $this->get(route('site.airport.view', $airport->icao))
+            ->assertOk()
+            ->assertSee('<meta property="og:title" content="VATSIM UK | EGLL | Heathrow">', false)
+            ->assertSee('<meta property="og:description" content="The busiest airport in the United Kingdom &amp; Europe.">', false);
+    }
 }
