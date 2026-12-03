@@ -59,7 +59,7 @@ jobs:
         uses: ramsey/composer-install@v4
 
       - name: Run Prek
-        uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
 
   test:
     name: PHP ${{ matrix.php }} / Composer ${{ matrix.composer }}
