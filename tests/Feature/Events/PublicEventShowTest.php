@@ -111,6 +111,20 @@ class PublicEventShowTest extends TestCase
     }
 
     #[Test]
+    public function it_sanitises_the_event_description(): void
+    {
+        $event = Event::factory()->published()->create([
+            'description' => '<p>Join us</p><script>alert(1)</script><a href="javascript:alert(1)">click</a>',
+        ]);
+
+        $this->get(route('site.events.show', $event))
+            ->assertOk()
+            ->assertSee('<p>Join us</p>', false)
+            ->assertDontSee('<script>alert(1)</script>', false)
+            ->assertDontSee('javascript:alert(1)', false);
+    }
+
+    #[Test]
     public function it_downloads_an_ics_file(): void
     {
         $event = Event::factory()->published()->create(['name' => 'Lorem Ipsum Dolor']);
@@ -128,5 +142,91 @@ class PublicEventShowTest extends TestCase
         Livewire::test(Show::class, ['event' => $event])
             ->assertSee('Google Calendar')
             ->assertSee('Add to calendar');
+    }
+
+    #[Test]
+    public function it_emits_open_graph_metadata_for_the_event(): void
+    {
+        $event = Event::factory()->published()->create([
+            'name' => 'Heathrow Nights',
+            'tagline' => 'A busy evening at Heathrow',
+            'image_url' => 'https://cdn.example.com/heathrow.png',
+        ]);
+
+        $this->get(route('site.events.show', $event))
+            ->assertOk()
+            ->assertSee('<meta property="og:title" content="VATSIM UK | Heathrow Nights">', false)
+            ->assertSee('<meta property="og:description" content="A busy evening at Heathrow">', false)
+            ->assertSee('<meta property="og:image" content="https://cdn.example.com/heathrow.png">', false)
+            ->assertDontSee('<meta property="og:image:width"', false);
+    }
+
+    #[Test]
+    public function it_decodes_html_entities_in_event_metadata(): void
+    {
+        $event = Event::factory()->published()->create([
+            'tagline' => null,
+            'description' => '<p>Fast &amp; furious</p>',
+        ]);
+
+        $this->get(route('site.events.show', $event))
+            ->assertOk()
+            ->assertSee('<meta property="og:description" content="Fast &amp; furious">', false);
+    }
+
+    #[Test]
+    public function it_falls_back_when_the_description_is_only_whitespace(): void
+    {
+        $event = Event::factory()->published()->create([
+            'tagline' => null,
+            'description' => '<p>&nbsp;</p>',
+        ]);
+
+        $this->get(route('site.events.show', $event))
+            ->assertOk()
+            ->assertSee('<meta property="og:description" content="The United Kingdom division of VATSIM, the virtual air traffic simulation network.">', false);
+    }
+
+    #[Test]
+    public function it_falls_back_and_strips_html_for_event_metadata(): void
+    {
+        $event = Event::factory()->published()->create([
+            'tagline' => null,
+            'description' => '<p>Join <b>us</b></p><script>alert(1)</script>',
+            'image_url' => null,
+        ]);
+
+        $this->get(route('site.events.show', $event))
+            ->assertOk()
+            ->assertSee('<meta property="og:description" content="Join us">', false)
+            ->assertDontSee('alert(1)', false)
+            ->assertSee('<meta property="og:image" content="'.asset('images/social/vatsimuk-og.png').'">', false);
+    }
+
+    #[Test]
+    public function it_uses_the_default_description_when_the_event_has_none(): void
+    {
+        $event = Event::factory()->published()->create([
+            'tagline' => null,
+            'description' => '',
+        ]);
+
+        $this->get(route('site.events.show', $event))
+            ->assertOk()
+            ->assertSee('<meta property="og:description" content="The United Kingdom division of VATSIM, the virtual air traffic simulation network.">', false);
+    }
+
+    #[Test]
+    public function it_escapes_special_characters_in_event_metadata(): void
+    {
+        $event = Event::factory()->published()->create([
+            'name' => 'Heathrow & "Gatwick"',
+            'tagline' => "It's fast & 'furious'",
+        ]);
+
+        $this->get(route('site.events.show', $event))
+            ->assertOk()
+            ->assertSee('<meta property="og:title" content="VATSIM UK | Heathrow &amp; &quot;Gatwick&quot;">', false)
+            ->assertSee('<meta property="og:description" content="It&#039;s fast &amp; &#039;furious&#039;">', false);
     }
 }

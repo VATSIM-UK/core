@@ -36,8 +36,19 @@ class RouteServiceProvider extends ServiceProvider
      */
     public function map()
     {
+        $this->mapHealthRoutes();
+        $this->mapPassportRoutes();
         $this->mapWebRoutes();
         $this->mapApiRoutes();
+    }
+
+    /**
+     * Health endpoints are stateless: no session, cookies or auth middleware.
+     */
+    protected function mapHealthRoutes()
+    {
+        Route::middleware('throttle:30,1')
+            ->group(base_path('routes/health.php'));
     }
 
     /**
@@ -55,6 +66,17 @@ class RouteServiceProvider extends ServiceProvider
 
         Route::middleware('web')
             ->group(base_path('routes/web-livewire.php'));
+    }
+
+    /**
+     * Define the OAuth routes.
+     *
+     * Passport's own route registration is disabled, so only the endpoints
+     * required for the authorization code grant are registered.
+     */
+    protected function mapPassportRoutes()
+    {
+        require base_path('routes/passport.php');
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Admin\Feedback\Pages;
 
+use App\Filament\Admin\Resources\Feedback\FeedbackResource;
 use App\Filament\Admin\Resources\Feedback\Pages\ListFeedback;
 use App\Models\Mship\Account;
 use App\Models\Mship\Feedback\Answer;
@@ -80,6 +81,105 @@ class ListFeedbackPageTest extends BaseAdminTestCase
         Livewire::test(ListFeedback::class)
             ->assertActionVisible(TestAction::make('action_feedback')->table()->bulk())
             ->assertActionVisible(TestAction::make('send_feedback')->table()->bulk());
+    }
+
+    public function test_only_lists_feedback_of_permitted_types()
+    {
+        $atcForm = factory(Form::class)->create(['slug' => 'atc']);
+        $pilotForm = factory(Form::class)->create(['slug' => 'pilot']);
+        $atcFeedback = factory(Feedback::class)->create(['form_id' => $atcForm->id]);
+        $pilotFeedback = factory(Feedback::class)->create(['form_id' => $pilotForm->id]);
+
+        $this->adminUser->givePermissionTo('feedback.access');
+        $this->adminUser->givePermissionTo('feedback.view-type.pilot');
+
+        Livewire::actingAs($this->adminUser);
+        Livewire::test(ListFeedback::class)
+            ->assertCanSeeTableRecords([$pilotFeedback])
+            ->assertCanNotSeeTableRecords([$atcFeedback]);
+    }
+
+    public function test_wildcard_type_permission_lists_all_feedback_types()
+    {
+        $atcForm = factory(Form::class)->create(['slug' => 'atc']);
+        $pilotForm = factory(Form::class)->create(['slug' => 'pilot']);
+        $atcFeedback = factory(Feedback::class)->create(['form_id' => $atcForm->id]);
+        $pilotFeedback = factory(Feedback::class)->create(['form_id' => $pilotForm->id]);
+
+        $this->adminUser->givePermissionTo('feedback.access');
+        $this->adminUser->givePermissionTo('feedback.view-type.*');
+
+        Livewire::actingAs($this->adminUser);
+        Livewire::test(ListFeedback::class)
+            ->assertCanSeeTableRecords([$atcFeedback, $pilotFeedback]);
+    }
+
+    public function test_does_not_list_own_feedback_without_view_own_permission()
+    {
+        $form = factory(Form::class)->create(['slug' => 'atc']);
+        $ownFeedback = factory(Feedback::class)->create(['form_id' => $form->id, 'account_id' => $this->adminUser->id]);
+        $otherFeedback = factory(Feedback::class)->create(['form_id' => $form->id]);
+
+        $this->adminUser->givePermissionTo('feedback.access');
+        $this->adminUser->givePermissionTo('feedback.view-type.atc');
+
+        Livewire::actingAs($this->adminUser);
+        Livewire::test(ListFeedback::class)
+            ->assertCanSeeTableRecords([$otherFeedback])
+            ->assertCanNotSeeTableRecords([$ownFeedback]);
+    }
+
+    public function test_view_action_does_not_expose_submitter_account_id_without_permission()
+    {
+        $this->adminUser->givePermissionTo('feedback.access');
+        $this->adminUser->givePermissionTo('feedback.view-type.atc');
+
+        $this->actingAs($this->adminUser);
+
+        $data = FeedbackResource::withoutSubmitterData([
+            'submitter_account_id' => '1234567',
+            'comment' => 'some feedback',
+        ]);
+
+        $this->assertArrayNotHasKey('submitter_account_id', $data);
+        $this->assertSame('some feedback', $data['comment']);
+    }
+
+    public function test_view_action_exposes_submitter_account_id_with_permission()
+    {
+        $this->adminUser->givePermissionTo('feedback.access');
+        $this->adminUser->givePermissionTo('feedback.view-type.atc');
+        $this->adminUser->givePermissionTo('feedback.view-submitter');
+
+        $this->actingAs($this->adminUser);
+
+        $data = FeedbackResource::withoutSubmitterData([
+            'submitter_account_id' => '1234567',
+        ]);
+
+        $this->assertSame('1234567', $data['submitter_account_id']);
+    }
+
+    public function test_bulk_action_skips_feedback_of_unpermitted_types()
+    {
+        $atcForm = factory(Form::class)->create(['slug' => 'atc']);
+        $pilotForm = factory(Form::class)->create(['slug' => 'pilot']);
+        $atcFeedback = factory(Feedback::class)->create(['form_id' => $atcForm->id]);
+        $pilotFeedback = factory(Feedback::class)->create(['form_id' => $pilotForm->id]);
+
+        $this->adminUser->givePermissionTo('feedback.access');
+        $this->adminUser->givePermissionTo('feedback.view-type.pilot');
+        $this->adminUser->givePermissionTo('feedback.action');
+
+        Livewire::actingAs($this->adminUser);
+        Livewire::test(ListFeedback::class)
+            ->selectTableRecords([$atcFeedback->id, $pilotFeedback->id])
+            ->callAction(TestAction::make('action_feedback')->table()->bulk(), data: [
+                'comment' => 'Bulk actioned as part of review.',
+            ]);
+
+        $this->assertNull($atcFeedback->fresh()->actioned_at);
+        $this->assertNotNull($pilotFeedback->fresh()->actioned_at);
     }
 
     public function test_bulk_action_feedback_marks_records_as_actioned()

@@ -6,6 +6,7 @@ namespace App\Livewire\Events;
 
 use App\Models\Events\Event;
 use App\Services\Events\EventCalendarService;
+use App\Support\MetaDescription;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -43,6 +44,8 @@ class Show extends Component
                 ['name' => 'Events', 'uri' => route('site.events.index')],
                 ['name' => $this->event->name, 'uri' => route('site.events.show', $this->event)],
             ],
+            'metaDescription' => MetaDescription::fromHtml($this->event->tagline ?: $this->event->description),
+            'metaImage' => $this->event->image_url ?: null,
         ]);
     }
 }
