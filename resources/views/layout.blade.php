@@ -2,14 +2,10 @@
 <html lang="en">
 
 <head>
-	<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 	<link rel="icon" type="image/png" href="{{ asset('images/favicon.png') }}">
-	@if (isset($_pageTitle))
-		<title>VATSIM UK | {{ $_pageTitle }}</title>
-	@else
-		<title>VATSIM UK | United Kingdom Division of VATSIM.net</title>
-	@endif
+	@include('partials.meta')
 
 	<!-- CSS -->
 	<link media="all" type="text/css" rel="stylesheet" href="//fonts.googleapis.com/css?family=Yellowtail">

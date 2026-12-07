@@ -1,5 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "constraints": {
+    "php": "8.4"
+  },
   "dependencyDashboard": {
     "osvVulnerabilitySummary": "unresolved"
   },
@@ -19,8 +22,7 @@
     ":enableVulnerabilityAlerts",
     ":configMigration",
     "abandonments:recommended",
-    "helpers:pinGitHubActionDigestsToSemver",
-    "docker:pinDigests"
+    "helpers:pinGitHubActionDigestsToSemver"
   ],
   "lockFileMaintenance": {
     "enabled": true,
@@ -117,11 +119,35 @@
       ]
     },
     {
-      "description": "PHP stays on 8.4 (composer constraint and devcontainer image); bump by hand",
+      "description": "PHP stays on 8.4",
+      "enabled": false,
+      "matchDepNames": [
+        "php"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ]
+    },
+    {
+      "description": "PHP devcontainer image stays on 8.4",
       "enabled": false,
       "matchPackageNames": [
-        "php",
         "mcr.microsoft.com/devcontainers/php"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ]
+    },
+    {
+      "description": "Waiting for Laravel 13",
+      "enabled": false,
+      "matchPackageNames": [
+        "league/oauth2-client",
+        "spatie/laravel-ignition",
+        "symfony/mailgun-mailer",
+        "symfony/translation"
       ],
       "matchUpdateTypes": [
         "minor",

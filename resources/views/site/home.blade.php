@@ -4,10 +4,6 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-	<meta name="description" content="">
-	<meta name="keywords" content="">
-
-	<title>VATSIM United Kingdom Division</title>
 
 	<script src="https://code.jquery.com/jquery-3.3.1.slim.min.js"></script>
 	<script src="https://slug.vatsim.uk/script.js" data-site="HQWHPBQX" data-included-domains="vatsim.uk,www.vatsim.uk"
@@ -15,6 +11,7 @@
 
 	<!-- Styles -->
 	@vite('resources/assets/sass/home.scss')
+	@include('partials.meta', ['metaTitle' => 'VATSIM United Kingdom Division'])
 	<link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.4.2/css/all.css"
 		integrity="sha384-/rXc/GQVaYpyDdyxK+ecHPVYJSN9bmVFBvjA/9eOB+pb3F2w2N6fc5qB9Ew5yIns" crossorigin="anonymous">
 

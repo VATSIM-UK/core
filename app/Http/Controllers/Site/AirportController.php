@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Site;
 use App\Http\Controllers\BaseController;
 use App\Libraries\UKCP;
 use App\Models\Airport;
+use App\Support\MetaDescription;
 use Illuminate\Support\Str;
 
 class AirportController extends BaseController
@@ -34,6 +35,8 @@ class AirportController extends BaseController
                 [
                     'airport' => $airport,
                     'stands' => $this->ukcp->getStandStatus(Str::upper($airport->icao)),
+                    'metaDescription' => MetaDescription::fromHtml($airport->description)
+                        ?? "Live ATC and pilot information for {$airport->name} ({$airport->icao}).",
                 ]
             );
     }
