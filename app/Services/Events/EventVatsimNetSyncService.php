@@ -110,6 +110,7 @@ class EventVatsimNetSyncService
     {
         return (string) config('services.vatsim-net.bookings.key') !== ''
             && $event->rostered
+            && $event->publish_bookings_to_vatsim_net
             && $event->isPublished()
             && $event->published_by !== null;
     }

@@ -104,6 +104,22 @@ class EventVatsimNetSyncServiceTest extends TestCase
     }
 
     #[Test]
+    public function it_skips_when_net_publishing_is_disabled(): void
+    {
+        Http::fake();
+
+        $event = Event::factory()->published($this->publisher)->create([
+            'rostered' => true,
+            'publish_bookings_to_vatsim_net' => false,
+        ]);
+        $this->attach($event, 'EGKK_TWR');
+
+        $this->service->publish($event);
+
+        Http::assertNothingSent();
+    }
+
+    #[Test]
     public function it_updates_positions_that_already_have_a_remote_id(): void
     {
         Http::fake(['atc-bookings.vatsim.net/*' => Http::response(['id' => 77], 200)]);
@@ -309,7 +325,10 @@ class EventVatsimNetSyncServiceTest extends TestCase
 
     private function makeEvent(bool $rostered = true): Event
     {
-        return Event::factory()->published($this->publisher)->create(['rostered' => $rostered]);
+        return Event::factory()->published($this->publisher)->create([
+            'rostered' => $rostered,
+            'publish_bookings_to_vatsim_net' => true,
+        ]);
     }
 
     private function attach(Event $event, string $callsign, bool $virtual = false): Position
