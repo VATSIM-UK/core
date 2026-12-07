@@ -28,7 +28,10 @@ class SyncEventToVatsimNetTest extends TestCase
     {
         Http::fake(['atc-bookings.vatsim.net/*' => Http::response(['id' => 5], 201)]);
 
-        $event = Event::factory()->published(Account::factory()->create())->create(['rostered' => true]);
+        $event = Event::factory()->published(Account::factory()->create())->create([
+            'rostered' => true,
+            'publish_bookings_to_vatsim_net' => true,
+        ]);
         $event->positions()->attach(Position::factory()->create(['callsign' => 'EGKK_TWR'])->id);
 
         (new SyncEventToVatsimNet($event->id))->handle(app(EventVatsimNetSyncService::class));
@@ -72,7 +75,10 @@ class SyncEventToVatsimNetTest extends TestCase
             : Http::response(['id' => 5], 201));
 
         $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-        $event = Event::factory()->create(['rostered' => true]);
+        $event = Event::factory()->create([
+            'rostered' => true,
+            'publish_bookings_to_vatsim_net' => true,
+        ]);
         $event->positions()->attach($position->id);
         $events = app(EventService::class);
 

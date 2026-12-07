@@ -30,6 +30,7 @@ class Event extends Model
         'end',
         'rostered',
         'roster_url',
+        'publish_bookings_to_vatsim_net',
         'published_at',
         'published_by',
     ];
@@ -38,6 +39,7 @@ class Event extends Model
         'start' => 'datetime',
         'end' => 'datetime',
         'rostered' => 'boolean',
+        'publish_bookings_to_vatsim_net' => 'boolean',
         'published_at' => 'datetime',
     ];
 
