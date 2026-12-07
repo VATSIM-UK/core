@@ -3,6 +3,7 @@
 namespace App\Services\Events;
 
 use App\Enums\EventChecklistItem;
+use App\Jobs\Events\SyncEventToVatsimNet;
 use App\Models\Events\Event;
 use App\Models\Events\EventChecklistCompletion;
 use App\Models\Mship\Account;
@@ -20,6 +21,8 @@ class EventService
         $event->published_by = $publisher->id;
         $event->save();
 
+        SyncEventToVatsimNet::dispatch($event->id);
+
         return $event->unpublishedChecklist();
     }
 
@@ -28,6 +31,8 @@ class EventService
         $event->published_at = null;
         $event->published_by = null;
         $event->save();
+
+        SyncEventToVatsimNet::dispatch($event->id);
     }
 
     /**
