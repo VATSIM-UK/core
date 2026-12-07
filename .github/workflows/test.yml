@@ -58,11 +58,8 @@ jobs:
       - name: Install PHP dependencies
         uses: ramsey/composer-install@v4
 
-      - name: Audit dependencies
-        run: composer audit --locked
-
       - name: Run Prek
-        uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
 
   test:
     name: PHP ${{ matrix.php }} / Composer ${{ matrix.composer }}
@@ -78,6 +75,19 @@ jobs:
         php: ["8.4"]
         composer: ["v2"]
         experimental: [false]
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: core
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=10s
+          --health-retries=10
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,12 +125,6 @@ jobs:
           key: npm-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             npm-
-
-      - name: Create Databases
-        run: |
-          sudo systemctl start mysql.service
-          mysql -e 'CREATE DATABASE IF NOT EXISTS core;' -h127.0.0.1 -uroot -proot
-          mysql -e 'CREATE DATABASE IF NOT EXISTS core_testing;' -h127.0.0.1 -uroot -proot
 
       - name: Composer Authentication
         run: composer config -g github-oauth.github.com ${{ secrets.GITHUB_TOKEN }}

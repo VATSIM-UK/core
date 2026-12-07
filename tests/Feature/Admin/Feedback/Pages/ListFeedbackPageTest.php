@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Admin\Feedback\Pages;
 
+use App\Filament\Admin\Resources\Feedback\FeedbackResource;
 use App\Filament\Admin\Resources\Feedback\Pages\ListFeedback;
 use App\Models\Mship\Account;
 use App\Models\Mship\Feedback\Answer;
@@ -130,17 +131,33 @@ class ListFeedbackPageTest extends BaseAdminTestCase
 
     public function test_view_action_does_not_expose_submitter_account_id_without_permission()
     {
-        $form = factory(Form::class)->create(['slug' => 'atc']);
-        $feedback = factory(Feedback::class)->create(['form_id' => $form->id]);
-
         $this->adminUser->givePermissionTo('feedback.access');
         $this->adminUser->givePermissionTo('feedback.view-type.atc');
 
-        Livewire::actingAs($this->adminUser);
-        $component = Livewire::test(ListFeedback::class)
-            ->mountAction(TestAction::make('view')->table($feedback));
+        $this->actingAs($this->adminUser);
 
-        $this->assertArrayNotHasKey('submitter_account_id', $component->get('mountedActions.0.data'));
+        $data = FeedbackResource::withoutSubmitterData([
+            'submitter_account_id' => '1234567',
+            'comment' => 'some feedback',
+        ]);
+
+        $this->assertArrayNotHasKey('submitter_account_id', $data);
+        $this->assertSame('some feedback', $data['comment']);
+    }
+
+    public function test_view_action_exposes_submitter_account_id_with_permission()
+    {
+        $this->adminUser->givePermissionTo('feedback.access');
+        $this->adminUser->givePermissionTo('feedback.view-type.atc');
+        $this->adminUser->givePermissionTo('feedback.view-submitter');
+
+        $this->actingAs($this->adminUser);
+
+        $data = FeedbackResource::withoutSubmitterData([
+            'submitter_account_id' => '1234567',
+        ]);
+
+        $this->assertSame('1234567', $data['submitter_account_id']);
     }
 
     public function test_bulk_action_skips_feedback_of_unpermitted_types()

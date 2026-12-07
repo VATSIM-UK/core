@@ -264,7 +264,7 @@ class ViewTrainingPlace extends BaseMentoringHistoryPage implements HasInfolists
                 ->dehydrated(false),
             TextInput::make('student_cid')
                 ->label('Student CID')
-                ->default(fn () => $this->trainingPlace->account->id)
+                ->default(fn () => (string) $this->trainingPlace->account->id)
                 ->readOnly()
                 ->dehydrated(false),
         ];
