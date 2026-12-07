@@ -1,7 +1,7 @@
 {
   "dependencies": {
-    "@alpinejs/collapse": "^3.17.5",
-    "alpinejs": "^3.17.5"
+    "@alpinejs/collapse": "^3.17.6",
+    "alpinejs": "^3.17.6"
   },
   "description": "VATSIM UK Core Framework",
   "devDependencies": {
