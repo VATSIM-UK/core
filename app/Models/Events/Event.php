@@ -52,7 +52,7 @@ class Event extends Model
 
     public function positions(): BelongsToMany
     {
-        return $this->belongsToMany(Position::class, 'event_positions');
+        return $this->belongsToMany(Position::class, 'event_positions')->withPivot('vatsim_net_booking_id');
     }
 
     /**
