@@ -13,7 +13,7 @@ trait TracksEvents
      *
      * @var array
      */
-    protected $trackedEvents = [];
+    protected static $trackedEvents = [];
 
     /**
      * The "booting" method of the model.
@@ -22,9 +22,7 @@ trait TracksEvents
      */
     public static function bootTracksEvents()
     {
-        $instance = new static;
-
-        foreach ($instance->trackedEvents as $event) {
+        foreach (static::$trackedEvents as $event) {
             static::$event(function ($model) use ($event) {
                 $model->addActivity($event);
             });

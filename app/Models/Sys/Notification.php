@@ -45,7 +45,7 @@ class Notification extends Model
 
     protected $hidden = ['id'];
 
-    protected $trackedEvents = ['created', 'updated', 'deleted'];
+    protected static $trackedEvents = ['created', 'updated', 'deleted'];
 
     const STATUS_MUST_ACKNOWLEDGE = 99; // Will interrupt login process AND ban from services until acknowledged.
 

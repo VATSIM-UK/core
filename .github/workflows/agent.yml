@@ -73,7 +73,7 @@ jobs:
             ${{ github.event.pull_request.body }}
 
             Ignore all code-style, formatting, or indentation issues (Laravel Pint will catch these).
-            Stack: Laravel 12, Filament v5 (filament/filament v5.8.x), Livewire 3, PHP 8.4.
+            Stack: Laravel 13, Filament v5 (filament/filament v5.8.x), Livewire 3, PHP 8.4.
             Filament v3 and v4 API semantics differ substantially from v5 and do NOT apply here.
             vendor/ is not in the checkout, so you cannot read framework or package source.
             Before asserting how any framework or third-party package behaves, look it up with the
