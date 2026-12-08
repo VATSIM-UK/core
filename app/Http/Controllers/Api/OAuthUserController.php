@@ -10,7 +10,7 @@ class OAuthUserController
 {
     public function view(Request $request)
     {
-        $clientId = $request->user()->oAuthToken()->client->id;
+        $clientId = $request->user()->oAuthToken()->oauth_client_id;
 
         $account = $request->user();
         $return = [];

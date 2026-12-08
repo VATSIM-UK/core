@@ -80,8 +80,7 @@ class OAuthUserTest extends TestCase
         $account = Account::factory()->createQuietly();
         $account->addState(State::findByCode('DIVISION'));
 
-        Passport::actingAs($account, [], 'api');
-        $account->oAuthToken()->setRelation('client', Client::factory()->create());
+        Passport::actingAs($account, [], 'api', Client::factory()->create());
 
         return $account;
     }
@@ -102,6 +101,9 @@ class OAuthUserTest extends TestCase
             file_put_contents($path.'/oauth-private.key', $privateKey);
             file_put_contents($path.'/oauth-public.key', openssl_pkey_get_details($key)['key']);
         }
+
+        chmod($path.'/oauth-private.key', 0600);
+        chmod($path.'/oauth-public.key', 0660);
 
         return $path;
     }
