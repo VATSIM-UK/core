@@ -2,7 +2,7 @@
 
 Central membership, training, and operations system for VATSIM UK: member/roles/states/bans, waiting lists, visits & transfers, ATC rosters, and Discord/TeamSpeak/CTS/Moodle/Helpdesk integrations.
 
-**Stack:** Laravel 12 / PHP 8.4 · Filament v4 (two panels) · Livewire 3 + Alpine · Tailwind v4 (Bootstrap 5 for legacy pages) · Vite · MySQL (2 connections) · Redis/Horizon queues · Laravel Passport + VATSIM Connect SSO · PHPUnit 12.
+**Stack:** Laravel 12 / PHP 8.5 · Filament v4 (two panels) · Livewire 3 + Alpine · Tailwind v4 (Bootstrap 5 for legacy pages) · Vite · MySQL (2 connections) · Redis/Horizon queues · Laravel Passport + VATSIM Connect SSO · PHPUnit 12.
 
 ## Commands
 
@@ -20,7 +20,7 @@ npm run build                       # REQUIRED before tests — some Blade views
 
 ## Local setup
 
-Preferred: open the repo in the dev container (`.devcontainer/`) - PHP 8.4, Node 24, MySQL (`core`,
+Preferred: open the repo in the dev container (`.devcontainer/`) - PHP 8.5, Node 24, MySQL (`core`,
 `cts`, `core_testing`), Redis, `gh` and `prek`, with `.env`, migrations, seeds and `npm run build`
 done by `postCreate`. Apache serves <http://core.test> automatically; `make frontend-dev` for Vite.
 
@@ -79,7 +79,7 @@ When adding new code follow these locations — the app is organized by domain s
 | Notifications | `app/Notifications/<Domain>/` | `App\Notifications\Training\ExamNotification` |
 | Console commands | `app/Console/Commands/<Domain>/` | `App\Console\Commands\Roster\UpdateRoster` |
 | Policies | `app/Policies/` (flat or `<Domain>/` subdir) | `App\Policies\AccountPolicy` |
-| Enums | `app/Enums/` (flat, PHP 8.4 backed enums) | `BanTypeEnum`, `ExamResultEnum` |
+| Enums | `app/Enums/` (flat, PHP 8.5 backed enums) | `BanTypeEnum`, `ExamResultEnum` |
 | CTS data access | `app/Repositories/Cts/` | `BookingRepository`, `ExaminerRepository` |
 | External API wrappers | `app/Libraries/` | `App\Libraries\Discord`, `App\Libraries\TeamSpeak` |
 | Livewire components | `app/Livewire/` + view in `resources/views/livewire/` | |
