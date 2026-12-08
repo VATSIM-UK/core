@@ -55,7 +55,7 @@ class Note extends Model
 
     protected $fillable = ['content'];
 
-    protected $trackedEvents = ['created', 'updated', 'deleted'];
+    protected static $trackedEvents = ['created', 'updated', 'deleted'];
 
     public function account()
     {

@@ -300,7 +300,7 @@ class Account extends Model implements AuthenticatableContract, AuthorizableCont
         'two_factor_confirmed_at',
     ];
 
-    protected $trackedEvents = ['created', 'updated', 'deleted', 'restored'];
+    protected static $trackedEvents = ['created', 'updated', 'deleted', 'restored'];
 
     protected $casts = [
         'inactive' => 'boolean',

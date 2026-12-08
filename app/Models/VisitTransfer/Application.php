@@ -133,7 +133,7 @@ class Application extends Model
 
     protected static $public_id_alphabet = 'upper_alphanumeric';
 
-    protected $trackedEvents = ['created', 'updated', 'deleted', 'restored'];
+    protected static $trackedEvents = ['created', 'updated', 'deleted', 'restored'];
 
     protected $table = 'vt_application';
 

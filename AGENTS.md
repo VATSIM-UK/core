@@ -2,7 +2,7 @@
 
 Central membership, training, and operations system for VATSIM UK: member/roles/states/bans, waiting lists, visits & transfers, ATC rosters, and Discord/TeamSpeak/CTS/Moodle/Helpdesk integrations.
 
-**Stack:** Laravel 12 / PHP 8.4 · Filament v4 (two panels) · Livewire 3 + Alpine · Tailwind v4 (Bootstrap 5 for legacy pages) · Vite · MySQL (2 connections) · Redis/Horizon queues · Laravel Passport + VATSIM Connect SSO · PHPUnit 12.
+**Stack:** Laravel 13 / PHP 8.4 · Filament v4 (two panels) · Livewire 3 + Alpine · Tailwind v4 (Bootstrap 5 for legacy pages) · Vite · MySQL (2 connections) · Redis/Horizon queues · Laravel Passport + VATSIM Connect SSO · PHPUnit 12.
 
 ## Commands
 
