@@ -10,6 +10,7 @@ use App\Libraries\Discord;
 use App\Libraries\UKCP;
 use App\Observers\RoleObserver;
 use App\Services\Helpdesk\HelpdeskStaffOptions;
+use App\Session\SessionManager;
 use App\Support\DateFormat;
 use Bugsnag\BugsnagLaravel\Facades\Bugsnag;
 use Filament\Support\Facades\FilamentColor;
@@ -126,6 +127,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register()
     {
+        $this->app->extend('session', fn ($manager, $app) => new SessionManager($app));
+
         Passport::ignoreRoutes();
 
         $this->app->register(TelescopeServiceProvider::class);
