@@ -13,7 +13,7 @@ class TrackAudioControllerTest extends BaseTestCase
     {
         parent::setUp();
 
-        $this->withoutMiddleware(App\Http\Middleware\VerifyCsrfToken::class);
+        $this->withoutMiddleware(App\Http\Middleware\PreventRequestForgery::class);
 
         $parsed = parse_url(config('app.url'));
         if (empty($parsed['scheme'])) {

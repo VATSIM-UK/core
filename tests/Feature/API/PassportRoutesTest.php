@@ -89,13 +89,13 @@ class PassportRoutesTest extends TestCase
     {
         $client = Client::factory()->create([
             'name' => 'Moodle',
-            'redirect' => 'https://moodle.example/oauth/callback',
+            'redirect_uris' => ['https://moodle.example/oauth/callback'],
         ]);
 
         $this->actingAs($this->user)
             ->get('/oauth/authorize?'.http_build_query([
                 'client_id' => $client->id,
-                'redirect_uri' => $client->redirect,
+                'redirect_uri' => $client->redirect_uris[0],
                 'response_type' => 'code',
                 'scope' => '',
                 'state' => 'random-state',
@@ -108,12 +108,12 @@ class PassportRoutesTest extends TestCase
     public function guests_are_sent_to_login_when_authorizing()
     {
         $client = Client::factory()->create([
-            'redirect' => 'https://moodle.example/oauth/callback',
+            'redirect_uris' => ['https://moodle.example/oauth/callback'],
         ]);
 
         $response = $this->get('/oauth/authorize?'.http_build_query([
             'client_id' => $client->id,
-            'redirect_uri' => $client->redirect,
+            'redirect_uri' => $client->redirect_uris[0],
             'response_type' => 'code',
             'scope' => '',
         ]));
@@ -138,6 +138,9 @@ class PassportRoutesTest extends TestCase
             file_put_contents($path.'/oauth-private.key', $privateKey);
             file_put_contents($path.'/oauth-public.key', openssl_pkey_get_details($key)['key']);
         }
+
+        chmod($path.'/oauth-private.key', 0600);
+        chmod($path.'/oauth-public.key', 0660);
 
         return $path;
     }
