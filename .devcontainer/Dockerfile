@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/php:1-8.4-bookworm
+FROM mcr.microsoft.com/devcontainers/php:8.5-bookworm
 
 COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
 
