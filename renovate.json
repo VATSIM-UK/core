@@ -141,20 +141,6 @@
       ]
     },
     {
-      "description": "Waiting for Laravel 13",
-      "enabled": false,
-      "matchPackageNames": [
-        "league/oauth2-client",
-        "spatie/laravel-ignition",
-        "symfony/mailgun-mailer",
-        "symfony/translation"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "major"
-      ]
-    },
-    {
       "groupName": "phpunit + paratest",
       "matchManagers": [
         "composer"

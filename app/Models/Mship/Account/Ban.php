@@ -76,7 +76,7 @@ class Ban extends Model
 
     protected $touches = ['account'];
 
-    protected $trackedEvents = ['created', 'updated', 'deleted'];
+    protected static $trackedEvents = ['created', 'updated', 'deleted'];
 
     public static function scopeIsNetwork($query)
     {
