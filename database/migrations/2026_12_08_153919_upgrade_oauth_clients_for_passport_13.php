@@ -13,13 +13,24 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('oauth_clients', function (Blueprint $table) {
-            $table->nullableMorphs('owner', after: 'user_id');
+        $hasOwner = Schema::hasColumn('oauth_clients', 'owner_id');
+        $hasProvider = Schema::hasColumn('oauth_clients', 'provider');
+        $hasRedirectUris = Schema::hasColumn('oauth_clients', 'redirect_uris');
 
-            $table->after('provider', function (Blueprint $table) {
+        Schema::table('oauth_clients', function (Blueprint $table) use ($hasOwner, $hasProvider, $hasRedirectUris) {
+            // Passport queries this column (e.g. personalAccessClient()), so restore it where the schema drifted
+            if (! $hasProvider) {
+                $table->string('provider')->nullable();
+            }
+
+            if (! $hasOwner) {
+                $table->nullableMorphs('owner');
+            }
+
+            if (! $hasRedirectUris) {
                 $table->text('redirect_uris')->nullable();
                 $table->text('grant_types')->nullable();
-            });
+            }
         });
 
         foreach (Passport::client()->cursor() as $client) {
