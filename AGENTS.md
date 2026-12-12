@@ -16,11 +16,11 @@ php artisan test --filter=TestName  # focused
 npm run build                       # REQUIRED before tests — some Blade views reference Vite assets
 ```
 
-- Node 24 required (`.nvmrc`, `package.json` engines). Git hooks via `prek install` (Pint, blade-formatter, markdownlint, yaml/json checks, migration timestamps).
+- Node 26 required (`.nvmrc`, `package.json` engines). Git hooks via `prek install` (Pint, blade-formatter, markdownlint, yaml/json checks, migration timestamps).
 
 ## Local setup
 
-Preferred: open the repo in the dev container (`.devcontainer/`) - PHP 8.4, Node 24, MySQL (`core`,
+Preferred: open the repo in the dev container (`.devcontainer/`) - PHP 8.4, Node 26, MySQL (`core`,
 `cts`, `core_testing`), Redis, `gh` and `prek`, with `.env`, migrations, seeds and `npm run build`
 done by `postCreate`. Apache serves <http://core.test> automatically; `make frontend-dev` for Vite.
 
