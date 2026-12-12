@@ -29,7 +29,7 @@ class TrainingShutdownResource extends Resource
 
     protected static ?string $navigationLabel = 'Training Shutdowns';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Training Shutdowns';
+    protected static string|\UnitEnum|null $navigationGroup = 'Training';
 
     protected static ?int $navigationSort = 35;
 
