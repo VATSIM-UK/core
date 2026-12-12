@@ -33,8 +33,8 @@ jobs:
             echo "APPLICATION_ROOT=$APPLICATION_ROOT"
             echo "RELEASE_DIRECTORY=$APPLICATION_ROOT/releases/$COMMIT"
             echo "SHARED_DIRECTORY=$APPLICATION_ROOT/shared"
-            echo "PHP_PATH=/bin/php8.4"
-            echo "PHP_FPM=php8.4-fpm"
+            echo "PHP_PATH=/bin/php8.5"
+            echo "PHP_FPM=php8.5-fpm"
             echo "VERSIONS_TO_KEEP=5"
             echo "DISCORD_TRAINING_ALERTS_CHANNEL_ID=$DISCORD_TRAINING_ALERTS_CHANNEL_ID"
           } >> "$GITHUB_ENV"
@@ -64,7 +64,7 @@ jobs:
       - name: Configure PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.4'
+          php-version: '8.5'
           tools: composer:v2
 
       - name: Setup Node
