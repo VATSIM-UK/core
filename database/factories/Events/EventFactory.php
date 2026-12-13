@@ -26,6 +26,7 @@ class EventFactory extends Factory
             'end' => fn (array $attributes) => Carbon::parse($attributes['start'])->addHours(3),
             'rostered' => false,
             'roster_url' => null,
+            'publish_bookings_to_vatsim_net' => false,
             'published_at' => null,
             'published_by' => null,
         ];

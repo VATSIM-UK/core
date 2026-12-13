@@ -3,10 +3,12 @@
 namespace Tests\Unit\Events;
 
 use App\Enums\EventChecklistItem;
+use App\Jobs\Events\SyncEventToVatsimNet;
 use App\Models\Events\Event;
 use App\Models\Mship\Account;
 use App\Services\Events\EventService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class EventServiceTest extends TestCase
@@ -78,6 +80,26 @@ class EventServiceTest extends TestCase
         $fresh = $event->fresh();
         $this->assertTrue($fresh->isDraft());
         $this->assertNull($fresh->published_by);
+    }
+
+    public function test_publish_queues_the_net_sync(): void
+    {
+        Queue::fake();
+        $event = Event::factory()->create(['rostered' => true]);
+
+        $this->service->publish($event, Account::factory()->create());
+
+        Queue::assertPushed(SyncEventToVatsimNet::class);
+    }
+
+    public function test_unpublish_queues_the_net_sync(): void
+    {
+        Queue::fake();
+        $event = Event::factory()->published(Account::factory()->create())->create();
+
+        $this->service->unpublish($event);
+
+        Queue::assertPushed(SyncEventToVatsimNet::class);
     }
 
     public function test_sync_checklist_records_who_ticked_each_item(): void

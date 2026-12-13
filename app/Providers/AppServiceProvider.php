@@ -10,9 +10,11 @@ use App\Libraries\Discord;
 use App\Libraries\UKCP;
 use App\Observers\RoleObserver;
 use App\Services\Helpdesk\HelpdeskStaffOptions;
+use App\Session\SessionManager;
 use App\Support\DateFormat;
 use Bugsnag\BugsnagLaravel\Facades\Bugsnag;
 use Filament\Support\Facades\FilamentColor;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -43,6 +45,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot()
     {
+        Passport::$clientUuids = false;
+        Passport::authorizationView('vendor.passport.authorize');
+
+        AuthenticationException::redirectUsing(fn () => route('login'));
+
         Schema::defaultStringLength(191);
         Role::observe(RoleObserver::class);
 
@@ -120,6 +127,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register()
     {
+        $this->app->extend('session', fn ($manager, $app) => new SessionManager($app));
+
         Passport::ignoreRoutes();
 
         $this->app->register(TelescopeServiceProvider::class);

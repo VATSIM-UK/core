@@ -159,6 +159,12 @@ class EventResource extends Resource
                         ->label('Rostered')
                         ->helperText('This will block bookings for the specified positions from being made by members.')
                         ->live(),
+                    Toggle::make('publish_bookings_to_vatsim_net')
+                        ->label('Publish to VATSIM.net bookings')
+                        ->visible(fn (Get $get): bool => (bool) $get('rostered'))
+                        ->disabled(fn (?Event $record): bool => static::detailsAreLocked($record))
+                        ->helperText(fn (?Event $record): string => static::lockedHelperText($record)
+                            ?? 'Adds the selected positions to the VATSIM.net ATC bookings calendar for the event window when published.'),
                     TextInput::make('roster_url')
                         ->label('Roster URL')
                         ->url()
