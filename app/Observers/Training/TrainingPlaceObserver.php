@@ -4,6 +4,7 @@ namespace App\Observers\Training;
 
 use App\Models\Mship\Account;
 use App\Models\Training\TrainingPlace\TrainingPlace;
+use App\Services\Training\MentoringSessionsService;
 use App\Services\Training\TrainingGroupRoleService;
 use App\Services\Training\TrainingPlaceService;
 use Illuminate\Contracts\Events\ShouldHandleEventsAfterCommit;
@@ -14,6 +15,7 @@ class TrainingPlaceObserver implements ShouldHandleEventsAfterCommit
     public function __construct(
         private TrainingPlaceService $trainingPlaceService,
         private TrainingGroupRoleService $trainingGroupRoles,
+        private MentoringSessionsService $mentoringSessions,
     ) {}
 
     /**
@@ -40,6 +42,7 @@ class TrainingPlaceObserver implements ShouldHandleEventsAfterCommit
      */
     public function deleted(TrainingPlace $trainingPlace): void
     {
+        $this->mentoringSessions->cancelSessionsForRemovedTrainingPlace($trainingPlace);
         $trainingPlace->deletePendingSessionRequests();
         $this->trainingPlaceService->revokeMentoringPermissions($trainingPlace);
         $this->trainingPlaceService->removeCtsMembershipsForTrainingPlace($trainingPlace);

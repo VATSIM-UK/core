@@ -11,6 +11,7 @@ use App\Notifications\Training\Mentoring\MentoringSessionAcceptedMentorNotificat
 use App\Notifications\Training\Mentoring\MentoringSessionAcceptedStudentNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionCancelledMentorNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionCancelledStudentNotification;
+use App\Notifications\Training\Mentoring\MentoringSessionCancelledTrainingPlaceRemovedNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionReallocatedNewMentorNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionReallocatedOldMentorNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionReallocatedStudentNotification;
@@ -173,6 +174,26 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('Dear Jamie Mentor', $html);
         $this->assertStringContainsString('You have cancelled your mentoring session', $html);
         $this->assertStringContainsString('EGLL_APP', $html);
+    }
+
+    #[Test]
+    public function cancelled_training_place_removed_mentor_notification_uses_expected_subject_view_and_data(): void
+    {
+        $notification = new MentoringSessionCancelledTrainingPlaceRemovedNotification($this->session);
+        $mail = $notification->toMail($this->mentorAccount);
+
+        $this->assertContains('mail', $notification->via($this->mentorAccount));
+        $this->assertSame('VATSIM UK - Mentoring Session Cancelled', $mail->subject);
+        $this->assertSame('emails.training.mentoring.session_cancelled_training_place_removed', $mail->view);
+        $this->assertSame($this->session->id, $mail->viewData['session']->id);
+
+        $html = View::make($mail->view, $mail->data())->render();
+
+        $this->assertStringContainsString('has been removed', $html);
+        $this->assertStringContainsString('has been cancelled', $html);
+        $this->assertStringContainsString('Alex Student', $html);
+        $this->assertStringContainsString('EGLL_APP', $html);
+        $this->assertStringContainsString('We apologise for any inconvenience caused', $html);
     }
 
     #[Test]
