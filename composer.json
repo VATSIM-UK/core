@@ -88,7 +88,7 @@
     "devletes/filament-progress-bar": "^1.2",
     "filament/filament": "^5.12.5",
     "filament/notifications": "^5.12.5",
-    "guzzlehttp/guzzle": "^7.17.2",
+    "guzzlehttp/guzzle": "^8.6.5",
     "laravel/fortify": "^1.45.0",
     "laravel/framework": "^13.46.0",
     "laravel/helpers": "^1.10.0",
