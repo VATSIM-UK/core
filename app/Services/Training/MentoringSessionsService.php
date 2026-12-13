@@ -19,6 +19,7 @@ use App\Notifications\Training\Mentoring\MentoringSessionCancelledByStudentNotif
 use App\Notifications\Training\Mentoring\MentoringSessionCancelledMentorNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionCancelledStudentConfirmationNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionCancelledStudentNotification;
+use App\Notifications\Training\Mentoring\MentoringSessionCancelledTrainingPlaceRemovedNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionReallocatedNewMentorNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionReallocatedOldMentorNotification;
 use App\Notifications\Training\Mentoring\MentoringSessionReallocatedStudentNotification;
@@ -30,6 +31,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 class MentoringSessionsService
@@ -249,6 +251,81 @@ class MentoringSessionsService
             $this->deleteCoreBooking($session);
 
             return true;
+        });
+    }
+
+    /**
+     * Cancels any upcoming accepted mentoring sessions in the training place's positions.
+     */
+    public function cancelSessionsForRemovedTrainingPlace(TrainingPlace $trainingPlace): int
+    {
+        $trainingPlace->loadMissing(['trainable', 'account']);
+
+        $callsigns = $trainingPlace->trainableCtsPositions();
+
+        if ($callsigns === []) {
+            return 0;
+        }
+
+        $studentMember = Member::where('cid', $trainingPlace->account_id)->first();
+
+        if (! $studentMember) {
+            Log::error('Student does not have a CTS member model attached', [
+                'account_id' => $trainingPlace->account_id,
+                'training_place_id' => $trainingPlace->id,
+            ]);
+
+            return 0;
+        }
+
+        return DB::transaction(function () use ($studentMember, $callsigns) {
+            $sessions = Session::query()
+                ->where('student_id', $studentMember->id)
+                ->whereIn('position', $callsigns)
+                ->where('taken', 1)
+                ->where('session_done', 0)
+                ->whereNull('cancelled_datetime')
+                ->where(function (Builder $query) {
+                    $query->where('taken_date', '>', now()->toDateString())
+                        ->orWhere(function (Builder $q) {
+                            $q->where('taken_date', now()->toDateString())
+                                ->where('taken_to', '>', now()->toTimeString());
+                        });
+                })
+                ->get();
+
+            $cancelled = 0;
+
+            foreach ($sessions as $session) {
+                $session->update([
+                    'cancelled_datetime' => now(),
+                    'session_done' => 1,
+                ]);
+
+                CancelReason::create([
+                    'sesh_id' => $session->id,
+                    'sesh_type' => 'ME',
+                    'reason' => 'Training place removed.',
+                    'reason_by' => 0,
+                    'date' => now(),
+                ]);
+
+                $this->deleteCoreBooking($session);
+
+                DB::afterCommit(function () use ($session) {
+                    $mentorAccount = $session->mentorAccount();
+
+                    if (! $mentorAccount) {
+                        return;
+                    }
+
+                    $mentorAccount->notify(new MentoringSessionCancelledTrainingPlaceRemovedNotification($session));
+                });
+
+                $cancelled++;
+            }
+
+            return $cancelled;
         });
     }
 
