@@ -57,22 +57,12 @@
 							permissions have been assigned.
 						</li>
 						<li>
-							Once your mentoring permissions have been assigned navigate to our <a href="https://cts.vatsim.uk/"
-								rel="external nofollow">Central Training System
-								(CTS</a>).
+							Once your mentoring permissions have been assigned, head to our <a
+								href="{{ route('filament.training.pages.dashboard') }}">Training Panel</a>.
 						</li>
 						<li>
-							Sign into the CTS using our SSO.
-						</li>
-						<li>
-							Select the Students Drop down menu and navigate to <strong>Sessions &gt; Managment</strong>
-						</li>
-						<li>
-							Add a session request using the <strong>&#39;Request Session&#39;</strong> drop down box,
-							<em>e.g P1_MENTOR for the P1 (Online Pilot) Course mentor training.</em>
-						</li>
-						<li>
-							Add availability to the system and&nbsp;ensure this is kept up to date.
+							Add your availability under <strong>My Training &gt; My Availability</strong> and&nbsp;ensure this
+							is kept up to date.
 						</li>
 					</ol>
 				</div>
@@ -99,22 +89,12 @@
 							permissions have been assigned.
 						</li>
 						<li>
-							Once your mentoring permissions have been assigned navigate to our <a href="https://cts.vatsim.uk/"
-								rel="external nofollow">Central Training System
-								(CTS</a>).
+							Once your mentoring permissions have been assigned, head to our <a
+								href="{{ route('filament.training.pages.dashboard') }}">Training Panel</a>.
 						</li>
 						<li>
-							Sign into the CTS using our SSO.
-						</li>
-						<li>
-							Select the Students Drop down menu and navigate to <strong>Sessions &gt; Managment</strong>
-						</li>
-						<li>
-							Add a session request using the <strong>&#39;Request Session&#39;</strong> drop down box,
-							<em>e.g P1_MENTOR for the P1 (Online Pilot) Course mentor training.</em>
-						</li>
-						<li>
-							Add availability to the system and&nbsp;ensure this is kept up to date.
+							Add your availability under <strong>My Training &gt; My Availability</strong> and&nbsp;ensure this
+							is kept up to date.
 						</li>
 					</ol>
 				</div>

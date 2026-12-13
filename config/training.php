@@ -24,7 +24,6 @@ return [
         ),
         'helpdesk_url' => env('TRAINING_PILOT_HELPDESK_URL', 'https://helpdesk.vatsim.uk'),
         'waiting_lists_url' => env('TRAINING_PILOT_WAITING_LISTS_URL', 'https://www.vatsim.uk/mship/waiting-lists'),
-        'cts_url' => env('TRAINING_PILOT_CTS_URL', 'https://cts.vatsim.uk'),
     ],
 
     'discord' => [

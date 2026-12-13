@@ -77,10 +77,7 @@
 					</p>
 
 					<p>
-						You will be sent an invite to a group session via email when you are eligible for one. You can see
-						group sessions (OBS_PT1) that are available&nbsp;to you via the <a
-							href="https://cts.vatsim.uk/students/seminar.php" rel="external nofollow">&#39;Seminar&#39;
-							section of the CTS. </a>
+						You will be sent an invite to a group session via email when you are eligible for one.
 					</p>
 				</div>
 			</div>

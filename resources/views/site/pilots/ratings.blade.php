@@ -49,7 +49,7 @@
 							During the practical phase you will complete 22 practical lessons. These lessons are either
 							one-to-one mentoring sessions or online video lessons.<br><br>
 							One-to-one mentoring sessions take place on the VATSIM UK TeamSpeak server which can be booked
-							via the <a href="https://cts.vatsim.uk" rel="external nofollow">CTS</a>.<br><br>
+							via the <a href="{{ route('filament.training.pages.dashboard') }}">Training Panel</a>.<br><br>
 							Online video lessons are marked in brackets with (Online) next to the lesson title. These
 							lessons require you to read the associate briefing, watch the online video lesson, and then
 							practise the contents of the lesson yourself.<br><br>
@@ -146,22 +146,12 @@
 							permissions have been assigned.
 						</li>
 						<li>
-							Once your mentoring permissions have been assigned navigate to our <a href="https://cts.vatsim.uk/"
-								rel="external nofollow">Central Training System
-								(CTS)</a>.
+							Once your mentoring permissions have been assigned, head to our <a
+								href="{{ route('filament.training.pages.dashboard') }}">Training Panel</a>.
 						</li>
 						<li>
-							Sign into the CTS using our SSO.
-						</li>
-						<li>
-							Select the Students Drop down menu and navigate to <strong>Sessions &gt; Managment</strong>
-						</li>
-						<li>
-							Add a session request using the <strong>&#39;Request Session&#39;</strong> drop down box,
-							<em>e.g P1_PPL(A) for the P1 Course</em>
-						</li>
-						<li>
-							Add availability to the system and ensure this is kept up to date.
+							Add your availability under <strong>My Training &gt; My Availability</strong> and ensure this
+							is kept up to date.
 						</li>
 					</ol>
 				</div>
