@@ -289,7 +289,7 @@
 								<li class="nav-dropdown-header">Communications</li>
 								<li><a href="{{ route('site.community.teamspeak') }}" class="nav-dropdown-link">TeamSpeak</a></li>
 								<li><a href="{{ route('mship.manage.dashboard') }}" class="nav-dropdown-link">Discord</a></li>
-								<li class="nav-dropdown-divider"></li>								
+								<li class="nav-dropdown-divider"></li>
 								<li><a href="https://docs.vatsim.uk/" class="nav-dropdown-link">Docs Site</a></li>
 								<li><a href="https://moodle.vatsim.uk/" class="nav-dropdown-link">eLearning</a></li>
 								<li><a href="https://helpdesk.vatsim.uk/" class="nav-dropdown-link">Helpdesk</a></li>
