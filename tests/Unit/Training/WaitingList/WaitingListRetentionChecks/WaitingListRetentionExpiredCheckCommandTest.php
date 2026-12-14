@@ -16,17 +16,21 @@ class WaitingListRetentionExpiredCheckCommandTest extends TestCase
     {
         Bus::fake();
 
+        // Explicit ids: only one pending check may exist per waiting list account
         $retentionCheck = WaitingListRetentionCheck::factory()->create([
+            'waiting_list_account_id' => 1001,
             'expires_at' => now()->subDays(1),
             'status' => WaitingListRetentionCheck::STATUS_PENDING,
         ]);
 
         $retentionCheckAlreadyExpired = WaitingListRetentionCheck::factory()->create([
+            'waiting_list_account_id' => 1002,
             'expires_at' => now()->subDays(1),
             'status' => WaitingListRetentionCheck::STATUS_EXPIRED,
         ]);
 
         $nonExpiredRetentionCheck = WaitingListRetentionCheck::factory()->create([
+            'waiting_list_account_id' => 1003,
             'expires_at' => now()->addDays(1),
             'status' => WaitingListRetentionCheck::STATUS_PENDING,
         ]);
