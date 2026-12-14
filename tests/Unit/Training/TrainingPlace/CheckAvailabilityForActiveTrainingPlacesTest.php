@@ -18,12 +18,22 @@ class CheckAvailabilityForActiveTrainingPlacesTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_can_check_availability_for_active_training_places()
+    public function it_checks_availability_only_for_active_training_places_past_the_grace_period(): void
     {
         $trainingPlace = $this->createActiveTrainingPlace();
         $trainingPlace->forceFill([
             'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
         ])->saveQuietly();
+
+        $withinGracePlace = $this->createActiveTrainingPlace();
+
+        $this->assertTrue(
+            $withinGracePlace->fresh()->isWithinAvailabilityCheckGracePeriod(),
+            'Fixture must be within grace; created_at='.$withinGracePlace->fresh()->created_at->toIso8601String().', now='.now()->toIso8601String()
+        );
+
+        $inactivePlace = $this->createActiveTrainingPlace();
+        $inactivePlace->delete();
 
         $this->artisan('training-places:check-availability');
 
@@ -31,35 +41,12 @@ class CheckAvailabilityForActiveTrainingPlacesTest extends TestCase
             'training_place_id' => $trainingPlace->id,
         ]);
 
-    }
-
-    #[Test]
-    public function it_does_not_create_availability_checks_during_grace_period_after_creation(): void
-    {
-        $trainingPlace = $this->createActiveTrainingPlace();
-
-        $this->assertTrue(
-            $trainingPlace->fresh()->isWithinAvailabilityCheckGracePeriod(),
-            'Fixture must be within grace; created_at='.$trainingPlace->fresh()->created_at->toIso8601String().', now='.now()->toIso8601String()
-        );
-
-        $this->artisan('training-places:check-availability');
-
         $this->assertDatabaseMissing('availability_checks', [
-            'training_place_id' => $trainingPlace->id,
+            'training_place_id' => $withinGracePlace->id,
         ]);
-    }
-
-    #[Test]
-    public function it_does_not_check_availability_for_inactive_training_places()
-    {
-        $trainingPlace = $this->createActiveTrainingPlace();
-        $trainingPlace->delete();
-
-        $this->artisan('training-places:check-availability');
 
         $this->assertDatabaseMissing('availability_checks', [
-            'training_place_id' => $trainingPlace->id,
+            'training_place_id' => $inactivePlace->id,
         ]);
     }
 

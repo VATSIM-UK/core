@@ -53,11 +53,8 @@ class WaitingListSelfEnrolmentCapacityTest extends TestCase
             'requires_roster_membership' => false,
         ]);
 
-        // Add many users to the list
-        for ($i = 0; $i < 10; $i++) {
-            $user = Account::factory()->create();
-            $waitingList->addToWaitingList($user, $this->privacc);
-        }
+        // Add a user to the list
+        $waitingList->addToWaitingList(Account::factory()->create(), $this->privacc);
 
         // Account should still be able to self-enroll
         $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));

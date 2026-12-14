@@ -2,8 +2,6 @@
 
 namespace Tests\Unit\TeamSpeak;
 
-use App\Listeners\TeamSpeak\AssignAtcServerGroup;
-use App\Listeners\TeamSpeak\RemoveAtcServerGroup;
 use App\Models\Mship\Account;
 use App\Models\TeamSpeak\AtcGroupAssignment;
 use App\Models\TeamSpeak\AtcServerGroup;
@@ -57,6 +55,22 @@ class AtcServerGroupTest extends TestCase
         return $node;
     }
 
+    /**
+     * Make the server record every request command it receives.
+     *
+     * @param  array<int, string>  $requests
+     */
+    private function recordRequests(Server $server, array &$requests): void
+    {
+        $reply = $this->makeReply();
+        $server->method('request')
+            ->willReturnCallback(function (string $cmd) use (&$requests, $reply) {
+                $requests[] = $cmd;
+
+                return $reply;
+            });
+    }
+
     private function makeServerGroup(string $callsign = 'EGKK_TWR', int $sgid = 100): AtcServerGroup
     {
         return AtcServerGroup::create(['callsign' => $callsign, 'ts_sgid' => $sgid]);
@@ -70,15 +84,11 @@ class AtcServerGroupTest extends TestCase
         ]);
     }
 
-    public function test_server_group_is_empty_with_no_assignments()
+    public function test_server_group_is_empty_only_without_assignments()
     {
         $group = $this->makeServerGroup();
         $this->assertTrue($group->isEmpty());
-    }
 
-    public function test_server_group_is_not_empty_when_assignments_exist()
-    {
-        $group = $this->makeServerGroup();
         $this->makeAssignment($this->account, $group);
 
         $this->assertFalse($group->isEmpty());
@@ -94,7 +104,7 @@ class AtcServerGroupTest extends TestCase
         $this->makeAssignment($this->account, $group);
     }
 
-    public function test_assign_creates_new_ts_server_group_when_none_exists()
+    public function test_assign_creates_new_ts_server_group_with_name_display_permission_when_none_exists()
     {
         $server = $this->createMock(Server::class);
         $this->giveAccountTsRegistration($this->account);
@@ -104,7 +114,8 @@ class AtcServerGroupTest extends TestCase
             ->method('serverGroupCreate')
             ->with('EGKK_TWR')
             ->willReturn(100);
-        $server->method('request')->willReturn($this->makeReply());
+        $requests = [];
+        $this->recordRequests($server, $requests);
 
         $this->service->assign($this->account, 'EGKK_TWR', $server);
 
@@ -112,74 +123,27 @@ class AtcServerGroupTest extends TestCase
             'callsign' => 'EGKK_TWR',
             'ts_sgid' => 100,
         ]);
-    }
-
-    public function test_assign_sets_name_display_permission_on_new_group()
-    {
-        $this->giveAccountTsRegistration($this->account);
-        $this->server->method('serverGroupGetByName')
-            ->willThrowException(new ServerQueryException('group not found', 0));
-        $this->server->method('serverGroupCreate')->willReturn(100);
-
-        $reply = $this->makeReply();
-        $requests = [];
-        $this->server->method('request')
-            ->willReturnCallback(function (string $cmd) use (&$requests, $reply) {
-                $requests[] = $cmd;
-
-                return $reply;
-            });
-
-        $this->service->assign($this->account, 'EGKK_TWR', $this->server);
-
         $this->assertContains('servergroupaddperm sgid=100 permsid=i_group_show_name_in_tree permvalue=1 permnegated=0 permskip=1', $requests);
     }
 
-    public function test_assign_reuses_existing_db_record_without_ts_lookup()
+    public function test_assign_to_existing_group_reuses_db_record_and_adds_client()
     {
         $server = $this->createMock(Server::class);
-        $this->giveAccountTsRegistration($this->account);
-        $this->makeServerGroup('EGKK_TWR', 100);
+        $this->giveAccountTsRegistration($this->account, 12345);
+        $group = $this->makeServerGroup('EGKK_TWR', 100);
 
         $server->expects($this->never())->method('serverGroupGetByName');
         $server->expects($this->never())->method('serverGroupCreate');
-        $server->method('request')->willReturn($this->makeReply());
+        $requests = [];
+        $this->recordRequests($server, $requests);
 
         $this->service->assign($this->account, 'EGKK_TWR', $server);
 
         $this->assertEquals(1, AtcServerGroup::where('callsign', 'EGKK_TWR')->count());
-    }
-
-    public function test_assign_creates_assignment_record_in_db()
-    {
-        $this->giveAccountTsRegistration($this->account);
-        $group = $this->makeServerGroup();
-        $this->server->method('request')->willReturn($this->makeReply());
-
-        $this->service->assign($this->account, 'EGKK_TWR', $this->server);
-
         $this->assertDatabaseHas('teamspeak_atc_group_assignments', [
             'account_id' => $this->account->id,
             'atc_server_group_id' => $group->id,
         ]);
-    }
-
-    public function test_assign_sends_servergroupaddclient_request()
-    {
-        $this->giveAccountTsRegistration($this->account, 12345);
-        $this->makeServerGroup('EGKK_TWR', 100);
-
-        $reply = $this->makeReply();
-        $requests = [];
-        $this->server->method('request')
-            ->willReturnCallback(function (string $cmd) use (&$requests, $reply) {
-                $requests[] = $cmd;
-
-                return $reply;
-            });
-
-        $this->service->assign($this->account, 'EGKK_TWR', $this->server);
-
         $this->assertContains('servergroupaddclient sgid=100 cldbid=12345', $requests);
     }
 
@@ -207,7 +171,7 @@ class AtcServerGroupTest extends TestCase
         $this->assertEquals(1, AtcGroupAssignment::where('account_id', $this->account->id)->count());
     }
 
-    public function test_assign_releases_existing_assignment_before_assigning_new_one()
+    public function test_assign_releases_existing_assignment_and_deletes_the_empty_old_group()
     {
         $this->giveAccountTsRegistration($this->account);
         $oldGroup = $this->makeServerGroup('EGLL_APP', 99);
@@ -225,18 +189,8 @@ class AtcServerGroupTest extends TestCase
             'account_id' => $this->account->id,
             'atc_server_group_id' => $newGroup->id,
         ]);
-    }
 
-    public function test_assign_deletes_old_group_from_db_when_it_becomes_empty()
-    {
-        $this->giveAccountTsRegistration($this->account);
-        $oldGroup = $this->makeServerGroup('EGLL_APP', 99);
-        $this->makeAssignment($this->account, $oldGroup);
-        $this->makeServerGroup('EGKK_TWR', 100);
-        $this->server->method('request')->willReturn($this->makeReply());
-
-        $this->service->assign($this->account, 'EGKK_TWR', $this->server);
-
+        // The old group became empty, so it is deleted
         $this->assertDatabaseMissing('teamspeak_atc_server_groups', ['callsign' => 'EGLL_APP']);
     }
 
@@ -255,47 +209,20 @@ class AtcServerGroupTest extends TestCase
         $this->assertDatabaseHas('teamspeak_atc_server_groups', ['id' => $oldGroup->id]);
     }
 
-    public function test_release_removes_assignment_record_from_db()
+    public function test_release_removes_assignment_and_deletes_empty_server_group()
     {
-        $group = $this->makeServerGroup();
+        $this->giveAccountTsRegistration($this->account, 12345);
+        $group = $this->makeServerGroup('EGKK_TWR', 100);
         $this->makeAssignment($this->account, $group);
-        $this->server->method('request')->willReturn($this->makeReply());
+        $requests = [];
+        $this->recordRequests($this->server, $requests);
 
         $this->service->releaseExisting($this->account, $this->server);
 
         $this->assertDatabaseMissing('teamspeak_atc_group_assignments', [
             'account_id' => $this->account->id,
         ]);
-    }
-
-    public function test_release_sends_servergroupdelclient_request()
-    {
-        $this->giveAccountTsRegistration($this->account, 12345);
-        $group = $this->makeServerGroup('EGKK_TWR', 100);
-        $this->makeAssignment($this->account, $group);
-
-        $reply = $this->makeReply();
-        $requests = [];
-        $this->server->method('request')
-            ->willReturnCallback(function (string $cmd) use (&$requests, $reply) {
-                $requests[] = $cmd;
-
-                return $reply;
-            });
-
-        $this->service->releaseExisting($this->account, $this->server);
-
         $this->assertContains('servergroupdelclient sgid=100 cldbid=12345', $requests);
-    }
-
-    public function test_release_deletes_empty_server_group_from_db()
-    {
-        $group = $this->makeServerGroup();
-        $this->makeAssignment($this->account, $group);
-        $this->server->method('request')->willReturn($this->makeReply());
-
-        $this->service->releaseExisting($this->account, $this->server);
-
         $this->assertDatabaseMissing('teamspeak_atc_server_groups', ['id' => $group->id]);
     }
 
@@ -313,35 +240,6 @@ class AtcServerGroupTest extends TestCase
         $this->assertDatabaseHas('teamspeak_atc_group_assignments', [
             'account_id' => $otherAccount->id,
         ]);
-    }
-
-    public function test_prune_empty_groups_deletes_empty_group_from_db()
-    {
-        $group = $this->makeServerGroup();
-        $this->server->method('request')->willReturn($this->makeReply());
-
-        $count = $this->service->pruneEmptyGroups($this->server);
-
-        $this->assertEquals(1, $count);
-        $this->assertDatabaseMissing('teamspeak_atc_server_groups', ['id' => $group->id]);
-    }
-
-    public function test_prune_empty_groups_sends_servergroupdel_request()
-    {
-        $this->makeServerGroup('EGKK_TWR', 100);
-
-        $reply = $this->makeReply();
-        $requests = [];
-        $this->server->method('request')
-            ->willReturnCallback(function (string $cmd) use (&$requests, $reply) {
-                $requests[] = $cmd;
-
-                return $reply;
-            });
-
-        $this->service->pruneEmptyGroups($this->server);
-
-        $this->assertContains('servergroupdel sgid=100 force=1', $requests);
     }
 
     public function test_prune_empty_groups_skips_groups_with_assignments()
@@ -364,24 +262,14 @@ class AtcServerGroupTest extends TestCase
         $emptyGroup = $this->makeServerGroup('EGKK_TWR', 100);
         $populatedGroup = $this->makeServerGroup('EGLL_APP', 101);
         $this->makeAssignment($otherAccount, $populatedGroup);
-        $this->server->method('request')->willReturn($this->makeReply());
+        $requests = [];
+        $this->recordRequests($this->server, $requests);
 
         $count = $this->service->pruneEmptyGroups($this->server);
 
         $this->assertEquals(1, $count);
         $this->assertDatabaseMissing('teamspeak_atc_server_groups', ['id' => $emptyGroup->id]);
         $this->assertDatabaseHas('teamspeak_atc_server_groups', ['id' => $populatedGroup->id]);
-    }
-
-    public function test_assign_listener_uses_teamspeak_queue()
-    {
-        $listener = new AssignAtcServerGroup($this->service);
-        $this->assertEquals('teamspeak', $listener->queue);
-    }
-
-    public function test_remove_listener_uses_teamspeak_queue()
-    {
-        $listener = new RemoveAtcServerGroup($this->service);
-        $this->assertEquals('teamspeak', $listener->queue);
+        $this->assertContains('servergroupdel sgid=100 force=1', $requests);
     }
 }

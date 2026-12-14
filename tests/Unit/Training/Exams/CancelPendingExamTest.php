@@ -79,45 +79,7 @@ class CancelPendingExamTest extends TestCase
     }
 
     #[Test]
-    public function it_resets_booking_taken_fields_to_pre_acceptance_state(): void
-    {
-        Booking::create([
-            'position_id' => null,
-            'member_id' => $this->studentAccount->id,
-            'type' => Booking::TYPE_EXAM,
-            'starts_at' => $this->examBooking->taken_date.' '.$this->examBooking->taken_from,
-            'ends_at' => $this->examBooking->taken_date.' '.$this->examBooking->taken_to,
-            'bookable_type' => ExamBooking::class,
-            'bookable_id' => $this->examBooking->id,
-        ]);
-
-        $this->assertDatabaseHas('bookings', [
-            'member_id' => $this->studentAccount->id,
-            'type' => Booking::TYPE_EXAM,
-            'bookable_type' => ExamBooking::class,
-            'bookable_id' => $this->examBooking->id,
-        ]);
-
-        $this->service->cancelByStudent($this->examBooking, 'Cannot make it.', $this->studentAccount);
-
-        $this->examBooking->refresh();
-
-        $this->assertEquals(0, $this->examBooking->taken);
-        $this->assertNull($this->examBooking->taken_date);
-        $this->assertNull($this->examBooking->taken_from);
-        $this->assertNull($this->examBooking->taken_to);
-        $this->assertNull($this->examBooking->exmr_id);
-        $this->assertNull($this->examBooking->exmr_rating);
-        $this->assertNull($this->examBooking->time_book);
-
-        $this->assertDatabaseMissing('bookings', [
-            'bookable_type' => ExamBooking::class,
-            'bookable_id' => $this->examBooking->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_deletes_cts_booking_when_cancelling_a_scheduled_exam(): void
+    public function cancel_by_student_resets_exam_state_and_notifies(): void
     {
         $ctsBooking = CtsBooking::factory()->create([
             'date' => $this->examBooking->taken_date,
@@ -139,39 +101,38 @@ class CancelPendingExamTest extends TestCase
             'cts_booking_id' => $ctsBooking->id,
         ]);
 
-        $this->service->cancelByStudent($this->examBooking, 'Cannot make it.', $this->studentAccount);
-
-        $this->assertDatabaseMissing('bookings', [
+        $this->assertDatabaseHas('bookings', [
+            'member_id' => $this->studentAccount->id,
+            'type' => Booking::TYPE_EXAM,
             'bookable_type' => ExamBooking::class,
             'bookable_id' => $this->examBooking->id,
         ]);
 
-        $this->assertDatabaseMissing('bookings', ['id' => $ctsBooking->id], 'cts');
-    }
-
-    #[Test]
-    public function it_resets_exam_setup_booked_flag(): void
-    {
-        $this->service->cancelByStudent($this->examBooking, 'Cannot make it.', $this->studentAccount);
-        $this->examSetup->refresh();
-
-        $this->assertEquals(0, $this->examSetup->booked);
-    }
-
-    #[Test]
-    public function it_deletes_practical_examiner_record(): void
-    {
-        $this->service->cancelByStudent($this->examBooking, 'Cannot make it.', $this->studentAccount);
-
-        $this->assertDatabaseMissing('practical_examiners', ['examid' => $this->examBooking->id], 'cts');
-    }
-
-    #[Test]
-    public function it_inserts_cancel_reason_record(): void
-    {
         $reason = 'I have a scheduling conflict.';
 
         $this->service->cancelByStudent($this->examBooking, $reason, $this->studentAccount);
+
+        // Booking taken fields are reset to the pre-acceptance state.
+        $this->examBooking->refresh();
+
+        $this->assertEquals(0, $this->examBooking->taken);
+        $this->assertNull($this->examBooking->taken_date);
+        $this->assertNull($this->examBooking->taken_from);
+        $this->assertNull($this->examBooking->taken_to);
+        $this->assertNull($this->examBooking->exmr_id);
+        $this->assertNull($this->examBooking->exmr_rating);
+        $this->assertNull($this->examBooking->time_book);
+
+        // Core and CTS bookings are deleted.
+        $this->assertDatabaseMissing('bookings', [
+            'bookable_type' => ExamBooking::class,
+            'bookable_id' => $this->examBooking->id,
+        ]);
+        $this->assertDatabaseMissing('bookings', ['id' => $ctsBooking->id], 'cts');
+
+        // Exam setup booked flag is reset and the practical examiner record removed.
+        $this->assertEquals(0, $this->examSetup->refresh()->booked);
+        $this->assertDatabaseMissing('practical_examiners', ['examid' => $this->examBooking->id], 'cts');
 
         $this->assertDatabaseHas('cancel_reason', [
             'sesh_id' => $this->examBooking->id,
@@ -179,13 +140,6 @@ class CancelPendingExamTest extends TestCase
             'reason' => $reason,
             'used' => 0,
             'reason_by' => $this->studentMember->id], 'cts');
-    }
-
-    #[Test]
-    public function it_sends_student_cancellation_notification_with_expected_mail_content(): void
-    {
-        Notification::fake();
-        $this->service->cancelByStudent($this->examBooking, 'Cannot make it.', $this->studentAccount);
 
         Notification::assertSentTo(
             $this->studentAccount,
@@ -198,15 +152,6 @@ class CancelPendingExamTest extends TestCase
                     && str_contains($html, 'has been successfully cancelled');
             },
         );
-    }
-
-    #[Test]
-    public function it_sends_examiner_cancellation_notification_with_reason_in_mail(): void
-    {
-        Notification::fake();
-        $reason = 'Cannot make it.';
-
-        $this->service->cancelByStudent($this->examBooking, $reason, $this->studentAccount);
 
         Notification::assertSentTo(
             $this->examinerAccount,
@@ -221,56 +166,53 @@ class CancelPendingExamTest extends TestCase
     }
 
     #[Test]
-    public function it_throws_when_stranger_attempts_cancel_by_student(): void
+    public function it_rejects_cancellation_by_unauthorised_accounts(): void
     {
         $stranger = Account::factory()->create();
 
-        $this->expectException(AuthorizationException::class);
-        $this->service->cancelByStudent($this->examBooking, 'No access.', $stranger);
-    }
+        $this->assertThrows(
+            fn () => $this->service->cancelByStudent($this->examBooking, 'No access.', $stranger),
+            AuthorizationException::class,
+        );
 
-    #[Test]
-    public function it_throws_when_stranger_attempts_cancel_by_examiner(): void
-    {
-        $stranger = Account::factory()->create();
+        $this->assertThrows(
+            fn () => $this->service->cancelByExaminer($this->examBooking, 'No access.', $stranger),
+            AuthorizationException::class,
+        );
 
-        $this->expectException(AuthorizationException::class);
-        $this->service->cancelByExaminer($this->examBooking, 'No access.', $stranger);
-    }
+        $this->assertThrows(
+            fn () => $this->service->cancelByExaminer($this->examBooking, 'Wrong API.', $this->studentAccount),
+            AuthorizationException::class,
+        );
 
-    #[Test]
-    public function it_throws_when_examiner_uses_cancel_by_student(): void
-    {
+        // The assigned examiner without the conduct permission cannot cancel.
+        $this->assertThrows(
+            fn () => $this->service->cancelByExaminer($this->examBooking, 'No permission.', $this->examinerAccount),
+            AuthorizationException::class,
+        );
+
+        // An examiner with the conduct permission cannot use the student API.
         $this->examinerAccount->givePermissionTo('training.exams.conduct.twr');
 
-        $this->expectException(AuthorizationException::class);
-        $this->service->cancelByStudent($this->examBooking, 'Wrong API.', $this->examinerAccount);
+        $this->assertThrows(
+            fn () => $this->service->cancelByStudent($this->examBooking, 'Wrong API.', $this->examinerAccount),
+            AuthorizationException::class,
+        );
+
+        $this->assertEquals(1, $this->examBooking->fresh()->taken);
     }
 
     #[Test]
-    public function it_throws_when_student_uses_cancel_by_examiner(): void
-    {
-        $this->expectException(AuthorizationException::class);
-        $this->service->cancelByExaminer($this->examBooking, 'Wrong API.', $this->studentAccount);
-    }
-
-    #[Test]
-    public function it_throws_when_assigned_examiner_lacks_conduct_permission(): void
-    {
-        $this->expectException(AuthorizationException::class);
-        $this->service->cancelByExaminer($this->examBooking, 'No permission.', $this->examinerAccount);
-    }
-
-    #[Test]
-    public function it_sends_examiner_initiated_notifications_to_student_and_co_examiner(): void
+    public function it_resets_booking_and_notifies_student_and_co_examiner_when_cancelled_by_examiner(): void
     {
         $coExaminerAccount = Account::factory()->create();
         $coExaminerMember = Member::factory()->forAccount($coExaminerAccount)->create();
         $this->examBooking->examiners->update(['other' => $coExaminerMember->id]);
 
-        Notification::fake();
         $this->examinerAccount->givePermissionTo('training.exams.conduct.twr');
         $this->service->cancelByExaminer($this->examBooking, 'Department decision.', $this->examinerAccount);
+
+        $this->assertEquals(0, $this->examBooking->fresh()->taken);
 
         Notification::assertSentTo(
             $this->studentAccount,
@@ -295,16 +237,5 @@ class CancelPendingExamTest extends TestCase
         Notification::assertNotSentTo($this->examinerAccount, ExamSessionCancelledForCoExaminerNotification::class);
         Notification::assertNotSentTo($this->examinerAccount, ExamCancelledExaminerNotification::class);
         Notification::assertNotSentTo($this->studentAccount, ExamCancelledStudentNotification::class);
-    }
-
-    #[Test]
-    public function it_resets_booking_when_cancelled_by_examiner(): void
-    {
-        $this->examinerAccount->givePermissionTo('training.exams.conduct.twr');
-        $this->service->cancelByExaminer($this->examBooking, 'Weather.', $this->examinerAccount);
-
-        $this->examBooking->refresh();
-
-        $this->assertEquals(0, $this->examBooking->taken);
     }
 }

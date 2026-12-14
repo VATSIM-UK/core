@@ -30,10 +30,10 @@ class SyncExpiredBansCommandTest extends TestCase
         Ban::query()->delete();
     }
 
-    private function createBan(array $attributes): Ban
+    private function createBan(array $attributes, ?Account $account = null): Ban
     {
         return Ban::factory()->create(array_merge([
-            'account_id' => $this->account->id,
+            'account_id' => ($account ?? $this->account)->id,
             'banned_by' => null,
             'type' => BanTypeEnum::Local,
             'reason_id' => null,
@@ -42,38 +42,30 @@ class SyncExpiredBansCommandTest extends TestCase
     }
 
     #[Test]
-    public function it_dispatches_sync_jobs_for_accounts_with_recently_expired_bans(): void
+    public function it_dispatches_sync_jobs_only_for_accounts_with_recently_expired_bans(): void
     {
         $this->createBan([
             'period_start' => now()->subHours(6),
             'period_finish' => now()->subHours(2),
         ]);
 
-        Artisan::call('mship:sync-expired-bans');
-        Bus::assertDispatched(UpdateMember::class, fn ($job) => $job->accountID === $this->account->id);
-    }
-
-    #[Test]
-    public function it_does_not_dispatch_for_bans_outside_the_lookback_window(): void
-    {
+        // Outside the lookback window
+        $outsideWindow = Account::factory()->create();
         $this->createBan([
             'period_start' => now()->subDays(3),
             'period_finish' => now()->subDays(2),
-        ]);
+        ], $outsideWindow);
 
-        Artisan::call('mship:sync-expired-bans');
-        Bus::assertNotDispatched(UpdateMember::class);
-    }
-
-    #[Test]
-    public function it_does_not_dispatch_for_still_active_bans(): void
-    {
+        // Still active
+        $stillActive = Account::factory()->create();
         $this->createBan([
             'period_start' => now()->subHours(2),
             'period_finish' => now()->addHours(2),
-        ]);
+        ], $stillActive);
 
         Artisan::call('mship:sync-expired-bans');
-        Bus::assertNotDispatched(UpdateMember::class);
+
+        Bus::assertDispatched(UpdateMember::class, fn ($job) => $job->accountID === $this->account->id);
+        Bus::assertDispatchedTimes(UpdateMember::class, 1);
     }
 }

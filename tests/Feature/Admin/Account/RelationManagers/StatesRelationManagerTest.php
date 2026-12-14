@@ -10,28 +10,21 @@ use Tests\Feature\Admin\BaseAdminTestCase;
 
 class StatesRelationManagerTest extends BaseAdminTestCase
 {
-    public function test_it_renders_with_active_state()
+    public function test_it_renders_with_active_and_ended_states()
     {
         $this->actingAsSuperUser();
 
-        $this->privacc->addState(State::findByCode('VISITING'));
+        $visiting = State::findByCode('VISITING');
+        $this->privacc->addState($visiting);
+        $this->privacc->removeState($visiting->fresh());
+        $this->privacc->addState(State::findByCode('INTERNATIONAL'));
+
+        $account = $this->privacc->fresh();
+        $this->assertDatabaseHas('mship_account_state', ['account_id' => $account->id, 'state_id' => $visiting->id, ['end_at', '!=', null]]);
+        $this->assertDatabaseHas('mship_account_state', ['account_id' => $account->id, 'end_at' => null]);
 
         Livewire::test(StatesRelationManager::class, [
-            'ownerRecord' => $this->privacc->fresh(),
-            'pageClass' => ViewAccount::class,
-        ])->assertSuccessful();
-    }
-
-    public function test_it_renders_with_ended_state()
-    {
-        $this->actingAsSuperUser();
-
-        $state = State::findByCode('VISITING');
-        $this->privacc->addState($state);
-        $this->privacc->removeState($state->fresh());
-
-        Livewire::test(StatesRelationManager::class, [
-            'ownerRecord' => $this->privacc->fresh(),
+            'ownerRecord' => $account,
             'pageClass' => ViewAccount::class,
         ])->assertSuccessful();
     }

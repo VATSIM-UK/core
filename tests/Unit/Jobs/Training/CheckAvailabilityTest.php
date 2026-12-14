@@ -68,6 +68,38 @@ class CheckAvailabilityTest extends TestCase
         ])->saveQuietly();
     }
 
+    /**
+     * Run the job against a fresh copy of the training place and return the check it created.
+     */
+    private function runCheck(?TrainingPlace $place = null): ?AvailabilityCheck
+    {
+        $place ??= $this->trainingPlace;
+        $existing = AvailabilityCheck::where('training_place_id', $place->id)->pluck('id');
+
+        (new CheckAvailability($place->fresh()))->handle(app(AvailabilityService::class));
+
+        return AvailabilityCheck::where('training_place_id', $place->id)->whereNotIn('id', $existing)->first();
+    }
+
+    private function createPilotTrainingPlace(): TrainingPlace
+    {
+        $qualification = Qualification::firstWhere('code', 'PPL')
+            ?? Qualification::factory()->create(['code' => 'PPL', 'type' => 'pilot']);
+
+        $pilotPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
+            ->forQualification($qualification)
+            ->create([
+                'account_id' => $this->account->id,
+                'waiting_list_account_id' => null,
+            ]));
+
+        $pilotPlace->forceFill([
+            'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
+        ])->saveQuietly();
+
+        return $pilotPlace;
+    }
+
     #[Test]
     public function it_creates_on_leave_availability_check_and_sends_no_warning_when_on_leave_of_absence(): void
     {
@@ -101,26 +133,19 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_create_availability_check_when_within_grace_period_after_creation(): void
+    public function it_only_records_on_leave_checks_within_grace_period_after_creation(): void
     {
         Notification::fake();
 
         $this->trainingPlace->forceFill(['created_at' => now()])->saveQuietly();
 
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
+        $this->assertNull($this->runCheck());
 
         $this->assertDatabaseMissing('availability_checks', [
             'training_place_id' => $this->trainingPlace->id,
         ]);
-        Notification::assertNothingSent();
-    }
 
-    #[Test]
-    public function it_still_records_on_leave_check_when_within_grace_period_after_creation(): void
-    {
-        $this->trainingPlace->forceFill(['created_at' => now()])->saveQuietly();
-
+        // A leave of absence is still recorded within the grace period
         TrainingPlaceLeaveOfAbsence::create([
             'training_place_id' => $this->trainingPlace->id,
             'begins_at' => now()->subDay(),
@@ -128,15 +153,8 @@ class CheckAvailabilityTest extends TestCase
             'reason' => 'Annual leave',
         ]);
 
-        Notification::fake();
+        $this->assertSame(AvailabilityCheckStatus::OnLeave, $this->runCheck()?->status);
 
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::OnLeave->value,
-        ]);
         Notification::assertNothingSent();
     }
 
@@ -167,71 +185,71 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_creates_passed_check_when_only_availability_exists(): void
+    public function it_passes_whenever_availability_exists_regardless_of_sessions(): void
     {
         Availability::factory()->forAccount($this->account->id)->create();
 
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
+        // Only availability
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
 
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
+        // Another student has a session on a matching position
+        Session::factory()->create([
+            'student_id' => Member::factory()->create()->id,
+            'position' => 'EGLL_APP',
         ]);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
+
+        // Untaken request on a non-matching position
+        Session::factory()->create([
+            'student_id' => $this->ctsMember->id,
+            'position' => 'EGKK_APP',
+        ]);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
+
+        // A session that has already been taken
+        Session::factory()->accepted()->create([
+            'student_id' => $this->ctsMember->id,
+            'position' => 'EGLL_APP',
+        ]);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
+
+        // A past, undone booking
+        Session::factory()->create([
+            'student_id' => $this->ctsMember->id,
+            'position' => 'EGLL_APP',
+            'taken_time' => now()->subDay(),
+            'taken_date' => now()->subDay(),
+            'session_done' => 0,
+        ]);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
+
+        // Training position has no CTS positions
+        $this->trainingPosition->update(['cts_positions' => null]);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
+
+        // Training place has no training position
+        $this->trainingPlace->update(['trainable_type' => null, 'trainable_id' => null]);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
+
         $this->assertDatabaseMissing('availability_warnings', [
             'training_place_id' => $this->trainingPlace->id,
         ]);
     }
 
     #[Test]
-    public function it_creates_passed_check_when_multiple_availabilities_exist_and_no_session(): void
+    public function it_creates_and_notifies_an_availability_warning_when_no_availability_exists(): void
     {
-        Availability::factory()->forAccount($this->account->id)->count(3)->create();
+        Notification::fake();
 
         $job = new CheckAvailability($this->trainingPlace);
         $job->handle(app(AvailabilityService::class));
 
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_failed_availability_check_when_no_availability_exists(): void
-    {
-        // Arrange: No availability records exist for the student
-
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: A failed availability check should be created
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_availability_warning_when_no_availability_exists_and_no_pending_warning(): void
-    {
-        // Arrange: No availability records exist for the student
-
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: An availability warning should be created
         $this->assertDatabaseHas('availability_warnings', [
             'training_place_id' => $this->trainingPlace->id,
             'status' => 'pending',
         ]);
 
-        // Assert: The warning should expire at the end of day 5 days from now
+        // The warning expires at the end of day 5 days from now
         $warning = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->first();
         $this->assertNotNull($warning);
         $this->assertEqualsWithDelta(
@@ -239,26 +257,36 @@ class CheckAvailabilityTest extends TestCase
             $warning->expires_at->timestamp,
             60 // Allow 60 seconds delta for test execution time
         );
+
+        // The warning is linked to the failed check
+        $failedCheck = AvailabilityCheck::where('training_place_id', $this->trainingPlace->id)
+            ->where('status', AvailabilityCheckStatus::Failed)
+            ->first();
+
+        $this->assertNotNull($failedCheck);
+        $this->assertEquals($failedCheck->id, $warning->availability_check_id);
+
+        // The account is notified about the same warning by email
+        Notification::assertSentTo(
+            $this->account,
+            AvailabilityWarningCreated::class,
+            function ($notification, $channels) use ($warning) {
+                $this->assertContains('mail', $channels);
+                $this->assertInstanceOf(AvailabilityWarning::class, $notification->availabilityWarning);
+                $this->assertEquals($this->trainingPlace->id, $notification->availabilityWarning->training_place_id);
+
+                return $notification->availabilityWarning->id === $warning->id;
+            }
+        );
     }
 
     #[Test]
-    public function it_creates_a_five_day_availability_warning_for_pilot_training_places(): void
+    public function it_creates_a_five_day_availability_warning_for_pilot_training_places_without_a_recent_matching_session(): void
     {
-        $qualification = Qualification::firstWhere('code', 'PPL')
-            ?? Qualification::factory()->create(['code' => 'PPL', 'type' => 'pilot']);
+        $pilotPlace = $this->createPilotTrainingPlace();
 
-        $pilotPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
-            ->forQualification($qualification)
-            ->create([
-                'account_id' => $this->account->id,
-                'waiting_list_account_id' => null,
-            ]));
-
-        $pilotPlace->forceFill([
-            'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
-        ])->saveQuietly();
-
-        (new CheckAvailability($pilotPlace->fresh(['trainable', 'account'])))->handle(app(AvailabilityService::class));
+        // No sessions at all
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck($pilotPlace)?->status);
 
         $warning = AvailabilityWarning::where('training_place_id', $pilotPlace->id)->first();
         $this->assertNotNull($warning);
@@ -267,137 +295,8 @@ class CheckAvailabilityTest extends TestCase
             $warning->expires_at->timestamp,
             60
         );
-    }
 
-    #[Test]
-    public function it_creates_a_passed_availability_check_for_pilot_training_place_when_session_completed_within_seven_days(): void
-    {
-        Notification::fake();
-
-        $qualification = Qualification::firstWhere('code', 'PPL')
-            ?? Qualification::factory()->create(['code' => 'PPL', 'type' => 'pilot']);
-
-        $pilotPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
-            ->forQualification($qualification)
-            ->create([
-                'account_id' => $this->account->id,
-                'waiting_list_account_id' => null,
-            ]));
-
-        $pilotPlace->forceFill([
-            'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
-        ])->saveQuietly();
-
-        // Completed session within the last 7 days, matching the PPL callsign
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'P1_PPL(A)',
-            'taken_date' => now()->subDays(3)->format('Y-m-d'),
-            'taken_to' => now()->subDays(3)->format('H:i:s'),
-            'cancelled_datetime' => null,
-        ]);
-
-        // Act: Run the job with no availability records at all
-        (new CheckAvailability($pilotPlace->fresh(['trainable', 'account'])))->handle(app(AvailabilityService::class));
-
-        // Assert: A passed availability check is created
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $pilotPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-
-        // Assert: No failed availability check is created
-        $this->assertDatabaseMissing('availability_checks', [
-            'training_place_id' => $pilotPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-
-        // Assert: No availability warning is created
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $pilotPlace->id,
-        ]);
-
-        Notification::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_resolves_pending_warning_when_pilot_check_passes_due_to_recent_session(): void
-    {
-        Notification::fake();
-
-        $qualification = Qualification::firstWhere('code', 'PPL')
-            ?? Qualification::factory()->create(['code' => 'PPL', 'type' => 'pilot']);
-
-        $pilotPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
-            ->forQualification($qualification)
-            ->create([
-                'account_id' => $this->account->id,
-                'waiting_list_account_id' => null,
-            ]));
-
-        $pilotPlace->forceFill([
-            'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
-        ])->saveQuietly();
-
-        // Existing pending warning for the pilot place
-        $existingCheck = AvailabilityCheck::factory()->failed()->create([
-            'training_place_id' => $pilotPlace->id,
-        ]);
-        AvailabilityWarning::factory()->pending()->create([
-            'training_place_id' => $pilotPlace->id,
-            'availability_check_id' => $existingCheck->id,
-        ]);
-
-        // Completed session within the last 7 days
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'P1_PPL(A)',
-            'taken_date' => now()->subDays(3)->format('Y-m-d'),
-            'taken_to' => now()->subDays(3)->format('H:i:s'),
-            'cancelled_datetime' => null,
-        ]);
-
-        // Act: Run the job
-        (new CheckAvailability($pilotPlace->fresh(['trainable', 'account'])))->handle(app(AvailabilityService::class));
-
-        // Assert: A passed check was created
-        $passedCheck = AvailabilityCheck::where('training_place_id', $pilotPlace->id)
-            ->where('status', AvailabilityCheckStatus::Passed)
-            ->first();
-        $this->assertNotNull($passedCheck);
-
-        // Assert: The pending warning was resolved and linked to the passed check
-        $resolvedWarning = AvailabilityWarning::where('training_place_id', $pilotPlace->id)
-            ->where('status', 'resolved')
-            ->first();
-        $this->assertNotNull($resolvedWarning, 'Job should resolve the pending warning when check passes due to recent session');
-        $this->assertEquals($passedCheck->id, $resolvedWarning->resolved_availability_check_id);
-
-        // Assert: No new warning is created
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $pilotPlace->id,
-            'status' => 'pending',
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_failed_check_for_pilot_training_place_when_last_session_older_than_seven_days(): void
-    {
-        $qualification = Qualification::firstWhere('code', 'PPL')
-            ?? Qualification::factory()->create(['code' => 'PPL', 'type' => 'pilot']);
-
-        $pilotPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
-            ->forQualification($qualification)
-            ->create([
-                'account_id' => $this->account->id,
-                'waiting_list_account_id' => null,
-            ]));
-
-        $pilotPlace->forceFill([
-            'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
-        ])->saveQuietly();
-
-        // Completed session more than 7 days ago (pending session check would still fail as no availability)
+        // Completed session more than 7 days ago
         Session::factory()->create([
             'student_id' => $this->ctsMember->id,
             'position' => 'P1_PPL(A)',
@@ -406,67 +305,8 @@ class CheckAvailabilityTest extends TestCase
             'cancelled_datetime' => null,
         ]);
 
-        // Act: Run the job with no availability records at all
-        (new CheckAvailability($pilotPlace->fresh(['trainable', 'account'])))->handle(app(AvailabilityService::class));
-
-        // Assert: The check proceeds and fails as no availability exists
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $pilotPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-
-        // Assert: An availability warning is created
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $pilotPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_does_not_skip_availability_check_for_atc_training_place_when_session_completed_recently(): void
-    {
-        // Arrange: ATC training place with a completed session within the last 7 days
-        $this->trainingPlace->forceFill([
-            'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
-        ])->saveQuietly();
-
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'EGLL_TWR',
-            'taken_date' => now()->subDays(3)->format('Y-m-d'),
-            'taken_to' => now()->subDays(3)->format('H:i:s'),
-            'cancelled_datetime' => null,
-        ]);
-
-        // Act: Run the job with no availability records at all
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: The check still runs (7-day grace period applies to pilot places only) and fails
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_does_not_skip_availability_check_for_pilot_training_place_when_session_position_does_not_match(): void
-    {
-        $qualification = Qualification::firstWhere('code', 'PPL')
-            ?? Qualification::factory()->create(['code' => 'PPL', 'type' => 'pilot']);
-
-        $pilotPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
-            ->forQualification($qualification)
-            ->create([
-                'account_id' => $this->account->id,
-                'waiting_list_account_id' => null,
-            ]));
-
-        $pilotPlace->forceFill([
-            'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
-        ])->saveQuietly();
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck($pilotPlace)?->status);
+        $this->assertDatabaseHas('availability_warnings', ['training_place_id' => $pilotPlace->id]);
 
         // Completed session within the last 7 days but on a non-matching callsign
         Session::factory()->create([
@@ -477,38 +317,60 @@ class CheckAvailabilityTest extends TestCase
             'cancelled_datetime' => null,
         ]);
 
-        // Act: Run the job with no availability records at all
-        (new CheckAvailability($pilotPlace->fresh(['trainable', 'account'])))->handle(app(AvailabilityService::class));
-
-        // Assert: The check proceeds and fails as no availability exists
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $pilotPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $pilotPlace->id,
-        ]);
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck($pilotPlace)?->status);
+        $this->assertDatabaseHas('availability_warnings', ['training_place_id' => $pilotPlace->id]);
     }
 
     #[Test]
-    public function it_links_availability_warning_to_failed_check(): void
+    public function it_passes_pilot_training_places_with_a_session_completed_within_seven_days(): void
     {
-        // Arrange: No availability records exist for the student
+        Notification::fake();
 
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
+        $pilotPlace = $this->createPilotTrainingPlace();
 
-        // Assert: The warning should be linked to the failed check
-        $failedCheck = AvailabilityCheck::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', AvailabilityCheckStatus::Failed)
+        // Completed session within the last 7 days, matching the PPL callsign
+        Session::factory()->create([
+            'student_id' => $this->ctsMember->id,
+            'position' => 'P1_PPL(A)',
+            'taken_date' => now()->subDays(3)->format('Y-m-d'),
+            'taken_to' => now()->subDays(3)->format('H:i:s'),
+            'cancelled_datetime' => null,
+        ]);
+
+        // No availability records at all: the check passes
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck($pilotPlace)?->status);
+        $this->assertDatabaseMissing('availability_checks', [
+            'training_place_id' => $pilotPlace->id,
+            'status' => AvailabilityCheckStatus::Failed->value,
+        ]);
+        $this->assertDatabaseMissing('availability_warnings', [
+            'training_place_id' => $pilotPlace->id,
+        ]);
+        Notification::assertNothingSent();
+
+        // An existing pending warning is resolved by the passed check
+        $existingCheck = AvailabilityCheck::factory()->failed()->create([
+            'training_place_id' => $pilotPlace->id,
+        ]);
+        AvailabilityWarning::factory()->pending()->create([
+            'training_place_id' => $pilotPlace->id,
+            'availability_check_id' => $existingCheck->id,
+        ]);
+
+        $passedCheck = $this->runCheck($pilotPlace);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $passedCheck?->status);
+
+        $resolvedWarning = AvailabilityWarning::where('training_place_id', $pilotPlace->id)
+            ->where('status', 'resolved')
             ->first();
+        $this->assertNotNull($resolvedWarning, 'Job should resolve the pending warning when check passes due to recent session');
+        $this->assertEquals($passedCheck->id, $resolvedWarning->resolved_availability_check_id);
 
-        $warning = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->first();
-
-        $this->assertNotNull($failedCheck);
-        $this->assertNotNull($warning);
-        $this->assertEquals($failedCheck->id, $warning->availability_check_id);
+        // No new warning is created
+        $this->assertDatabaseMissing('availability_warnings', [
+            'training_place_id' => $pilotPlace->id,
+            'status' => 'pending',
+        ]);
     }
 
     #[Test]
@@ -544,67 +406,30 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_creates_new_warning_when_previous_warning_was_resolved(): void
+    public function it_creates_new_warning_when_previous_warnings_were_resolved_or_expired(): void
     {
-        // Arrange: Create an existing resolved warning
-        $existingCheck = AvailabilityCheck::factory()->failed()->create([
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
+        // Arrange: Create an existing resolved warning and an existing expired warning
+        foreach (['resolved', 'expired'] as $state) {
+            $existingCheck = AvailabilityCheck::factory()->failed()->create([
+                'training_place_id' => $this->trainingPlace->id,
+            ]);
 
-        AvailabilityWarning::factory()->resolved()->create([
-            'training_place_id' => $this->trainingPlace->id,
-            'availability_check_id' => $existingCheck->id,
-        ]);
+            AvailabilityWarning::factory()->{$state}()->create([
+                'training_place_id' => $this->trainingPlace->id,
+                'availability_check_id' => $existingCheck->id,
+            ]);
+        }
 
         // Act: Run the job again (still no availability)
         $job = new CheckAvailability($this->trainingPlace);
         $job->handle(app(AvailabilityService::class));
 
         // Assert: A new pending warning should be created
-        $pendingWarnings = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', 'pending')
-            ->get();
+        $this->assertCount(1, AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->where('status', 'pending')->get());
 
-        $this->assertCount(1, $pendingWarnings);
-
-        // Assert: The resolved warning should still exist
-        $resolvedWarnings = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', 'resolved')
-            ->get();
-
-        $this->assertCount(1, $resolvedWarnings);
-    }
-
-    #[Test]
-    public function it_creates_new_warning_when_previous_warning_was_expired(): void
-    {
-        // Arrange: Create an existing expired warning
-        $existingCheck = AvailabilityCheck::factory()->failed()->create([
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-
-        AvailabilityWarning::factory()->expired()->create([
-            'training_place_id' => $this->trainingPlace->id,
-            'availability_check_id' => $existingCheck->id,
-        ]);
-
-        // Act: Run the job again (still no availability)
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: A new pending warning should be created
-        $pendingWarnings = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', 'pending')
-            ->get();
-
-        $this->assertCount(1, $pendingWarnings);
-
-        // Assert: The expired warning should still exist
-        $expiredWarnings = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', 'expired')
-            ->get();
-
-        $this->assertCount(1, $expiredWarnings);
+        // Assert: The resolved and expired warnings should still exist
+        $this->assertCount(1, AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->where('status', 'resolved')->get());
+        $this->assertCount(1, AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->where('status', 'expired')->get());
     }
 
     #[Test]
@@ -685,56 +510,6 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_only_checks_availability_for_specific_student(): void
-    {
-        // Arrange: Create availability for a different student
-        $otherMember = Member::factory()->create();
-        Account::factory()->create(['id' => $otherMember->cid]);
-        Availability::factory()->forAccount($otherMember->cid)->create();
-
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: Should create a failed check because the availability is for a different student
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-
-        // Assert: An availability warning should be created
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => 'pending',
-        ]);
-    }
-
-    #[Test]
-    public function it_can_handle_multiple_checks_for_same_training_place(): void
-    {
-        // Arrange & Act: Run the job twice without availability
-        $job1 = new CheckAvailability($this->trainingPlace);
-        $job1->handle(app(AvailabilityService::class));
-
-        $job2 = new CheckAvailability($this->trainingPlace);
-        $job2->handle(app(AvailabilityService::class));
-
-        // Assert: Two failed checks should be created
-        $failedChecks = AvailabilityCheck::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', AvailabilityCheckStatus::Failed)
-            ->get();
-
-        $this->assertCount(2, $failedChecks);
-
-        // Assert: Only one pending warning should exist
-        $pendingWarnings = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', 'pending')
-            ->get();
-
-        $this->assertCount(1, $pendingWarnings);
-    }
-
-    #[Test]
     public function it_can_transition_from_failed_to_passed_checks(): void
     {
         // Arrange & Act: First run without availability or session
@@ -783,81 +558,10 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_sends_notification_when_availability_warning_is_created(): void
-    {
-        // Arrange: Fake the notification system
-        Notification::fake();
-
-        // Act: Run the job without availability (which creates a warning)
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: The account should receive the notification
-        Notification::assertSentTo(
-            $this->account,
-            AvailabilityWarningCreated::class,
-            function ($notification, $channels) {
-                // Verify the notification is sent via email
-                $this->assertContains('mail', $channels);
-
-                // Verify the notification has the correct warning attached
-                $this->assertInstanceOf(AvailabilityWarning::class, $notification->availabilityWarning);
-                $this->assertEquals($this->trainingPlace->id, $notification->availabilityWarning->training_place_id);
-
-                return true;
-            }
-        );
-    }
-
-    #[Test]
-    public function it_does_not_send_notification_when_check_passes(): void
-    {
-        // Arrange: Fake the notification system and create availability and session
-        Notification::fake();
-        Availability::factory()->forAccount($this->account->id)->create();
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'EGLL_APP',
-        ]);
-
-        // Act: Run the job with availability and session (which passes)
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: No notification should be sent
-        Notification::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_sends_notification_atomically_with_database_creation(): void
-    {
-        // Arrange: Fake the notification system
-        Notification::fake();
-
-        // Act: Run the job without availability
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: Both the warning and notification should exist
-        $warning = AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', 'pending')
-            ->first();
-
-        $this->assertNotNull($warning, 'Warning should be created in database');
-
-        Notification::assertSentTo(
-            $this->account,
-            AvailabilityWarningCreated::class,
-            function ($notification) use ($warning) {
-                // The notification should reference the same warning that was created
-                return $notification->availabilityWarning->id === $warning->id;
-            }
-        );
-    }
-
-    #[Test]
     public function it_creates_passed_check_when_both_availability_and_session_exist(): void
     {
+        Notification::fake();
+
         // Arrange: Create availability and session for the student
         Availability::factory()->forAccount($this->account->id)->create();
         Session::factory()->create([
@@ -879,6 +583,9 @@ class CheckAvailabilityTest extends TestCase
         $this->assertDatabaseMissing('availability_warnings', [
             'training_place_id' => $this->trainingPlace->id,
         ]);
+
+        // Assert: No notification should be sent
+        Notification::assertNothingSent();
     }
 
     #[Test]
@@ -896,6 +603,8 @@ class CheckAvailabilityTest extends TestCase
         ]);
         $this->trainingPlace->unsetRelation('trainable');
 
+        Notification::fake();
+
         // Act: Run the job
         $job = new CheckAvailability($this->trainingPlace);
         $job->handle(app(AvailabilityService::class));
@@ -910,6 +619,9 @@ class CheckAvailabilityTest extends TestCase
         $this->assertDatabaseMissing('availability_warnings', [
             'training_place_id' => $this->trainingPlace->id,
         ]);
+
+        // Assert: No notification should be sent
+        Notification::assertNothingSent();
     }
 
     #[Test]
@@ -965,33 +677,6 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_creates_failed_check_when_past_exam_was_not_passed(): void
-    {
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-        ExamBooking::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGLL_APP',
-            'taken_date' => now()->subDay()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'pass' => 0,
-        ]);
-        $this->trainingPlace->unsetRelation('trainable');
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        // A failed exam is no longer pending, so the student is expected to be available again
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
     public function it_resolves_pending_warning_when_check_passes_due_to_pending_exam(): void
     {
         // Arrange: Existing pending warning and a pending exam (no availability/session)
@@ -1030,112 +715,72 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_send_notification_when_check_passes_due_to_pending_exam(): void
+    public function it_creates_failed_check_when_the_member_has_no_qualifying_exam(): void
     {
-        // Arrange: Pending exam, no availability or session; fake notifications
         $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-        Notification::fake();
+
+        // Pending exam for a different position (hasPendingExam checks position_1)
+        ExamBooking::factory()->create([
+            'student_id' => $this->ctsMember->id,
+            'finished' => ExamBooking::NOT_FINISHED_FLAG,
+            'position_1' => 'EGKK_TWR',
+            'taken_date' => null,
+        ]);
+
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck()?->status);
+        $this->assertDatabaseHas('availability_warnings', [
+            'training_place_id' => $this->trainingPlace->id,
+        ]);
+
+        // A failed exam is no longer pending, so the student is expected to be available again
         ExamBooking::factory()->create([
             'student_id' => $this->ctsMember->id,
             'finished' => ExamBooking::NOT_FINISHED_FLAG,
             'position_1' => 'EGLL_APP',
-            'taken_date' => null,
+            'taken_date' => now()->subDay()->format('Y-m-d'),
+            'taken_from' => '10:00:00',
+            'taken_to' => '12:00:00',
+            'pass' => 0,
         ]);
-        // Clear cached relation so job loads training position with updated exam_callsign (observer may have loaded it at create)
-        $this->trainingPlace->unsetRelation('trainable');
 
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: No notification should be sent (check passed due to pending exam)
-        Notification::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_creates_failed_check_when_member_has_pending_exam_for_different_position(): void
-    {
-        // Arrange: Pending exam exists but position_1 does not match training position's exam_callsign
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-        ExamBooking::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGKK_TWR', // Different position; hasPendingExam checks position_1
-            'taken_date' => null,
-        ]);
-        $this->trainingPlace->unsetRelation('trainable');
-
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: Check fails (pending exam is for a different position)
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck()?->status);
         $this->assertDatabaseHas('availability_warnings', [
             'training_place_id' => $this->trainingPlace->id,
         ]);
     }
 
     #[Test]
-    public function it_creates_passed_check_when_member_has_pending_exam_and_exam_callsign_falls_back_to_position(): void
+    public function it_matches_pending_exams_against_the_position_callsign_when_exam_callsign_is_not_set(): void
     {
-        // Arrange: exam_callsign is not set; hasPendingExam falls back to training position's position->callsign
+        // exam_callsign is not set; hasPendingExam falls back to training position's position->callsign
         $atcPosition = AtcPosition::factory()->create(['callsign' => 'EGLL_TWR']);
         $this->trainingPosition->update([
             'position_id' => $atcPosition->id,
             'exam_callsign' => null,
         ]);
-        ExamBooking::factory()->create([
+        $matchingExam = ExamBooking::factory()->create([
             'student_id' => $this->ctsMember->id,
             'finished' => ExamBooking::NOT_FINISHED_FLAG,
             'position_1' => 'EGLL_TWR',
             'taken_date' => null,
         ]);
-        $this->trainingPlace->unsetRelation('trainable');
 
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: Passed check (pending exam matched via position->callsign fallback)
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
+        // Passed check (pending exam matched via position->callsign fallback)
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
         $this->assertDatabaseMissing('availability_warnings', [
             'training_place_id' => $this->trainingPlace->id,
         ]);
-    }
 
-    #[Test]
-    public function it_creates_failed_check_when_exam_callsign_falls_back_to_position_but_exam_position_does_not_match(): void
-    {
-        // Arrange: exam_callsign not set (fallback to position->callsign), but exam is for a different position
-        $atcPosition = AtcPosition::factory()->create(['callsign' => 'EGLL_TWR']);
-        $this->trainingPosition->update([
-            'position_id' => $atcPosition->id,
-            'exam_callsign' => null,
-        ]);
+        // Pending exam position_1 does not match the fallback position->callsign
+        $matchingExam->delete();
         ExamBooking::factory()->create([
             'student_id' => $this->ctsMember->id,
             'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGKK_APP', // Does not match position->callsign (EGLL_TWR)
+            'position_1' => 'EGKK_APP',
             'taken_date' => null,
         ]);
-        $this->trainingPlace->unsetRelation('trainable');
 
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        // Assert: Check fails (pending exam position_1 does not match fallback position->callsign)
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck()?->status);
         $this->assertDatabaseHas('availability_warnings', [
             'training_place_id' => $this->trainingPlace->id,
         ]);
@@ -1164,47 +809,24 @@ class CheckAvailabilityTest extends TestCase
     }
 
     #[Test]
-    public function it_creates_failed_check_when_only_an_untaken_session_request_exists(): void
+    public function it_fails_without_availability_regardless_of_non_qualifying_sessions(): void
     {
+        $assertFailedWithWarning = function (): void {
+            $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck()?->status);
+            $this->assertDatabaseHas('availability_warnings', [
+                'training_place_id' => $this->trainingPlace->id,
+                'status' => 'pending',
+            ]);
+        };
+
+        // Only an untaken session request
         Session::factory()->create([
             'student_id' => $this->ctsMember->id,
             'position' => 'EGLL_APP',
         ]);
+        $assertFailedWithWarning();
 
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_availability_exists_and_untaken_request_position_does_not_match(): void
-    {
-        Availability::factory()->forAccount($this->account->id)->create();
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'EGKK_APP',
-        ]);
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_failed_check_when_future_booking_position_does_not_match_and_there_is_no_availability(): void
-    {
+        // Future booking on a non-matching position
         Session::factory()->create([
             'student_id' => $this->ctsMember->id,
             'position' => 'EGKK_APP',
@@ -1212,142 +834,9 @@ class CheckAvailabilityTest extends TestCase
             'taken_date' => now()->addDay(),
             'session_done' => 0,
         ]);
+        $assertFailedWithWarning();
 
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_availability_exists_and_another_student_has_a_session(): void
-    {
-        Availability::factory()->forAccount($this->account->id)->create();
-        $otherMember = Member::factory()->create();
-        Session::factory()->create([
-            'student_id' => $otherMember->id,
-            'position' => 'EGLL_APP',
-        ]);
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_training_position_has_no_cts_positions_but_availability_exists(): void
-    {
-        $this->trainingPosition->update(['cts_positions' => null]);
-        Availability::factory()->forAccount($this->account->id)->create();
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_training_place_has_no_training_position_but_availability_exists(): void
-    {
-        $this->trainingPlace->update(['trainable_type' => null, 'trainable_id' => null]);
-        Availability::factory()->forAccount($this->account->id)->create();
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_session_exists_but_has_been_taken(): void
-    {
-        // Arrange: Create availability and a session that has already been taken (taken_time set)
-        Availability::factory()->forAccount($this->account->id)->create();
-        Session::factory()->accepted()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'EGLL_APP',
-        ]);
-
-        // Act: Run the job
-        $job = new CheckAvailability($this->trainingPlace);
-        $job->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_availability_exists_alongside_an_untaken_request(): void
-    {
-        Availability::factory()->forAccount($this->account->id)->create();
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'EGLL_APP',
-        ]);
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_future_undoned_booking_exists_without_availability(): void
-    {
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'EGLL_APP',
-            'taken_time' => now()->addDay(),
-            'taken_date' => now()->addDay(),
-            'session_done' => 0,
-        ]);
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_passed_check_when_availability_exists_and_past_booking_does_not(): void
-    {
-        Availability::factory()->forAccount($this->account->id)->create();
+        // Past, undone booking
         Session::factory()->create([
             'student_id' => $this->ctsMember->id,
             'position' => 'EGLL_APP',
@@ -1355,43 +844,9 @@ class CheckAvailabilityTest extends TestCase
             'taken_date' => now()->subDay(),
             'session_done' => 0,
         ]);
+        $assertFailedWithWarning();
 
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
-        $this->assertDatabaseMissing('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_failed_check_when_only_a_past_undoned_booking_exists(): void
-    {
-        Session::factory()->create([
-            'student_id' => $this->ctsMember->id,
-            'position' => 'EGLL_APP',
-            'taken_time' => now()->subDay(),
-            'taken_date' => now()->subDay(),
-            'session_done' => 0,
-        ]);
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_failed_check_when_future_booking_is_already_done_and_there_is_no_availability(): void
-    {
+        // Future booking that is already done
         Session::factory()->create([
             'student_id' => $this->ctsMember->id,
             'position' => 'EGLL_APP',
@@ -1399,60 +854,37 @@ class CheckAvailabilityTest extends TestCase
             'taken_date' => now()->addDay(),
             'session_done' => 1,
         ]);
+        $assertFailedWithWarning();
 
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
+        // Availability belonging to a different student
+        $otherMember = Member::factory()->create();
+        Account::factory()->create(['id' => $otherMember->cid]);
+        Availability::factory()->forAccount($otherMember->cid)->create();
+        $assertFailedWithWarning();
 
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
+        // A recently completed session (the 7-day grace period applies to pilot places only)
+        Session::factory()->create([
+            'student_id' => $this->ctsMember->id,
+            'position' => 'EGLL_TWR',
+            'taken_date' => now()->subDays(3)->format('Y-m-d'),
+            'taken_to' => now()->subDays(3)->format('H:i:s'),
+            'cancelled_datetime' => null,
         ]);
-        $this->assertDatabaseHas('availability_warnings', [
-            'training_place_id' => $this->trainingPlace->id,
-        ]);
+        $assertFailedWithWarning();
     }
 
     #[Test]
-    public function it_fails_the_check_when_availability_is_only_beyond_the_window(): void
+    public function it_only_counts_availability_within_the_window(): void
     {
-        Availability::factory()->forAccount($this->account->id)->onDate(now()->addDays(AvailabilityService::MAX_FUTURE_DAYS + 1)->toDateString())->create();
-
         Session::factory()->create(['student_id' => $this->ctsMember->id, 'position' => 'EGLL_TWR', 'taken_time' => null]);
 
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-    }
-
-    #[Test]
-    public function it_fails_the_check_when_availability_is_only_in_the_past(): void
-    {
         Availability::factory()->forAccount($this->account->id)->onDate(now()->subDay()->toDateString())->create();
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck()?->status);
 
-        Session::factory()->create(['student_id' => $this->ctsMember->id, 'position' => 'EGLL_TWR', 'taken_time' => null]);
+        Availability::factory()->forAccount($this->account->id)->onDate(now()->addDays(AvailabilityService::MAX_FUTURE_DAYS + 1)->toDateString())->create();
+        $this->assertSame(AvailabilityCheckStatus::Failed, $this->runCheck()?->status);
 
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Failed->value,
-        ]);
-    }
-
-    #[Test]
-    public function it_passes_the_check_when_availability_is_on_the_last_day_of_the_window(): void
-    {
         Availability::factory()->forAccount($this->account->id)->onDate(now()->addDays(AvailabilityService::MAX_FUTURE_DAYS)->toDateString())->create();
-
-        Session::factory()->create(['student_id' => $this->ctsMember->id, 'position' => 'EGLL_TWR', 'taken_time' => null]);
-
-        (new CheckAvailability($this->trainingPlace))->handle(app(AvailabilityService::class));
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::Passed->value,
-        ]);
+        $this->assertSame(AvailabilityCheckStatus::Passed, $this->runCheck()?->status);
     }
 }

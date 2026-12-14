@@ -8,66 +8,14 @@ use App\Models\Mship\Account;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
 use Filament\Resources\Pages\ViewRecord;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class ManualTrainingPlaceCreationFromWaitingListTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     #[Test]
-    public function it_renders_the_relation_manager()
-    {
-        $waitingList = WaitingList::factory()->create();
-
-        Livewire::actingAs($this->privacc)
-            ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
-                'pageClass' => ViewRecord::class,
-            ])
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function it_can_manual_setup_a_training_place()
-    {
-        // Arrange
-        $ctsPosition = \App\Models\Cts\Position::factory()->create(['callsign' => 'EGLL_TWR']);
-        $trainingPosition = TrainingPosition::factory()->withCtsPositions([$ctsPosition->callsign])->create();
-        $waitingList = WaitingList::factory()->create();
-        $waitingList->trainingPositions()->attach($trainingPosition);
-
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
-
-        $waitingListAccount = $waitingList->addToWaitingList($student, $this->privacc);
-
-        // Act - Use privacc who has all permissions
-        Livewire::actingAs($this->privacc)
-            ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
-                'pageClass' => ViewRecord::class,
-            ])
-            ->callTableAction('manualSetupTrainingPlace', $waitingListAccount, [
-                'trainable' => TrainingPosition::class.'|'.$trainingPosition->id,
-            ])
-            ->assertHasNoTableActionErrors();
-
-        // Assert: Training place should be created
-        $this->assertDatabaseHas('training_places', [
-            'waiting_list_account_id' => $waitingListAccount->id,
-            'trainable_type' => TrainingPosition::class,
-            'trainable_id' => $trainingPosition->id,
-        ]);
-
-        // Assert: User should be removed from waiting list (soft deleted)
-        $this->assertNotNull($waitingListAccount->fresh()->deleted_at);
-    }
-
-    #[Test]
-    public function it_creates_training_place_with_multiple_linked_positions()
+    public function it_can_manual_setup_training_places_with_multiple_linked_positions()
     {
         // Arrange - Create multiple training positions linked to the waiting list
         $ctsPosition1 = \App\Models\Cts\Position::factory()->create(['callsign' => 'EGLL_TWR']);
@@ -92,10 +40,12 @@ class ManualTrainingPlaceCreationFromWaitingListTest extends BaseTrainingPanelTe
                 'ownerRecord' => $waitingList,
                 'pageClass' => ViewRecord::class,
             ])
+            ->assertSuccessful()
             ->callTableAction('manualSetupTrainingPlace', $waitingListAccount1, [
                 'trainable' => TrainingPosition::class.'|'.$position1->id,
             ])
-            ->assertHasNoTableActionErrors();
+            ->assertHasNoTableActionErrors()
+            ->assertNotified();
 
         // Act - Offer second position to second student
         Livewire::actingAs($this->privacc)
@@ -106,7 +56,8 @@ class ManualTrainingPlaceCreationFromWaitingListTest extends BaseTrainingPanelTe
             ->callTableAction('manualSetupTrainingPlace', $waitingListAccount2, [
                 'trainable' => TrainingPosition::class.'|'.$position2->id,
             ])
-            ->assertHasNoTableActionErrors();
+            ->assertHasNoTableActionErrors()
+            ->assertNotified();
 
         // Assert: Both training places should be created with correct positions
         $this->assertDatabaseHas('training_places', [
@@ -120,6 +71,10 @@ class ManualTrainingPlaceCreationFromWaitingListTest extends BaseTrainingPanelTe
             'trainable_type' => TrainingPosition::class,
             'trainable_id' => $position2->id,
         ]);
+
+        // Assert: Users should be removed from waiting list (soft deleted)
+        $this->assertNotNull($waitingListAccount1->fresh()->deleted_at);
+        $this->assertNotNull($waitingListAccount2->fresh()->deleted_at);
     }
 
     #[Test]
@@ -176,31 +131,5 @@ class ManualTrainingPlaceCreationFromWaitingListTest extends BaseTrainingPanelTe
                 'pageClass' => ViewRecord::class,
             ])
             ->assertTableActionVisible('manualSetupTrainingPlace', $waitingListAccount);
-    }
-
-    #[Test]
-    public function it_sends_success_notification_after_manual_setup_training_place()
-    {
-        // Arrange
-        $ctsPosition = \App\Models\Cts\Position::factory()->create(['callsign' => 'EGKK_APP']);
-        $trainingPosition = TrainingPosition::factory()->withCtsPositions([$ctsPosition->callsign])->create();
-        $waitingList = WaitingList::factory()->create();
-        $waitingList->trainingPositions()->attach($trainingPosition);
-
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
-
-        $waitingListAccount = $waitingList->addToWaitingList($student, $this->privacc);
-
-        // Act & Assert
-        Livewire::actingAs($this->privacc)
-            ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
-                'pageClass' => ViewRecord::class,
-            ])
-            ->callTableAction('manualSetupTrainingPlace', $waitingListAccount, [
-                'trainable' => TrainingPosition::class.'|'.$trainingPosition->id,
-            ])
-            ->assertNotified();
     }
 }

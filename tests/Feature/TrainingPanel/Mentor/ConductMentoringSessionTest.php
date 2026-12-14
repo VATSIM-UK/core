@@ -22,7 +22,6 @@ use App\Notifications\Training\MentoringReportFiled;
 use App\Notifications\Training\StudentMentoringNoShow;
 use App\Services\Training\MentoringReportService;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -31,8 +30,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $mentor;
 
     protected Member $mentorMember;
@@ -49,10 +46,10 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
     {
         parent::setUp();
 
-        $this->mentor = Account::factory()->create();
+        $this->mentor = Account::factory()->createQuietly();
         $this->mentorMember = Member::factory()->forAccount($this->mentor)->create();
 
-        $this->student = Account::factory()->create();
+        $this->student = Account::factory()->createQuietly();
         $this->studentMember = Member::factory()->forAccount($this->student)->create();
 
         $trainingPosition = TrainingPosition::factory()->create([
@@ -93,17 +90,9 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function mentor_can_access_conduct_page_for_their_session(): void
-    {
-        Livewire::actingAs($this->mentor)
-            ->test(ConductMentoringSession::class, ['sessionId' => $this->session->id])
-            ->assertSuccessful();
-    }
-
-    #[Test]
     public function non_assigned_mentor_cannot_access_conduct_page(): void
     {
-        $otherMentor = Account::factory()->create();
+        $otherMentor = Account::factory()->createQuietly();
         Member::factory()->forAccount($otherMentor)->create();
 
         Livewire::actingAs($otherMentor)
@@ -116,6 +105,7 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
     {
         Livewire::actingAs($this->mentor)
             ->test(ConductMentoringSession::class, ['sessionId' => $this->session->id])
+            ->assertSuccessful()
             ->set('data.criteria.'.$this->field->field_id.'.score', FieldScore::GOOD->value)
             ->set('data.criteria.'.$this->field->field_id.'.notes', '<p>Strong performance</p>')
             ->call('save');
@@ -167,8 +157,6 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
     #[Test]
     public function submit_files_session_and_notifies_student(): void
     {
-        Notification::fake();
-
         Livewire::actingAs($this->mentor)
             ->test(ConductMentoringSession::class, ['sessionId' => $this->session->id])
             ->set('data.criteria.'.$this->field->field_id.'.score', FieldScore::GOOD->value)
@@ -195,10 +183,8 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function mark_no_show_files_session_with_previous_scores(): void
+    public function mark_no_show_files_session_with_previous_scores_and_notifies_matching_tgis(): void
     {
-        Notification::fake();
-
         $previousSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
@@ -224,8 +210,13 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
         Carbon::setTestNow(now()->parse($this->session->taken_date.' '.$this->session->taken_from)->addMinutes(6));
 
         Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-        $tgi = Account::factory()->create();
-        $tgi->assignRole('ATC APP Instructor');
+        Role::firstOrCreate(['name' => 'ATC TWR Instructor', 'guard_name' => 'web']);
+        $tgiOne = Account::factory()->create();
+        $tgiOne->assignRole('ATC APP Instructor');
+        $tgiTwo = Account::factory()->create();
+        $tgiTwo->assignRole('ATC APP Instructor');
+        $wrongTgi = Account::factory()->create();
+        $wrongTgi->assignRole('ATC TWR Instructor');
 
         app(MentoringReportService::class)->markNoShow($this->session->fresh(), false);
 
@@ -240,36 +231,13 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
             'field_score' => FieldScore::DEVELOPING->value,
         ], 'cts');
 
-        Notification::assertSentTo($tgi, StudentMentoringNoShow::class);
-
-        Carbon::setTestNow();
+        Notification::assertSentTo($tgiOne, StudentMentoringNoShow::class);
+        Notification::assertSentTo($tgiTwo, StudentMentoringNoShow::class);
+        Notification::assertNotSentTo($wrongTgi, StudentMentoringNoShow::class);
     }
 
     #[Test]
-    public function short_notice_no_show_without_discord_confirmation_cancels_session(): void
-    {
-        $this->session->update([
-            'taken_time' => now()->subHours(12),
-            'taken_date' => now()->addHours(6)->format('Y-m-d'),
-            'taken_from' => now()->addHours(6)->format('H:i:s'),
-            'taken_to' => now()->addHours(8)->format('H:i:s'),
-        ]);
-
-        Carbon::setTestNow(now()->addHours(6)->addMinutes(6));
-
-        app(MentoringReportService::class)->markNoShow($this->session->fresh(), false);
-
-        $this->session->refresh();
-
-        $this->assertSame(0, (int) $this->session->taken);
-        $this->assertNull($this->session->mentor_id);
-        $this->assertSame(0, (int) $this->session->noShow);
-
-        Carbon::setTestNow();
-    }
-
-    #[Test]
-    public function short_notice_no_show_without_discord_confirmation_deletes_calendar_bookings(): void
+    public function short_notice_no_show_without_discord_confirmation_cancels_session_and_deletes_calendar_bookings(): void
     {
         $this->session->update([
             'taken_time' => now()->subHours(12),
@@ -302,14 +270,18 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
 
         app(MentoringReportService::class)->markNoShow($this->session->fresh(), false);
 
+        $this->session->refresh();
+
+        $this->assertSame(0, (int) $this->session->taken);
+        $this->assertNull($this->session->mentor_id);
+        $this->assertSame(0, (int) $this->session->noShow);
+
         $this->assertDatabaseMissing('bookings', [
             'bookable_type' => Session::class,
             'bookable_id' => $this->session->id,
         ]);
 
         $this->assertDatabaseMissing('bookings', ['id' => $ctsBooking->id], 'cts');
-
-        Carbon::setTestNow();
     }
 
     #[Test]
@@ -321,53 +293,8 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_notifies_all_tgis_with_the_matching_role(): void
-    {
-        Notification::fake();
-
-        Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-        $tgiOne = Account::factory()->create();
-        $tgiOne->assignRole('ATC APP Instructor');
-        $tgiTwo = Account::factory()->create();
-        $tgiTwo->assignRole('ATC APP Instructor');
-
-        Carbon::setTestNow(now()->parse($this->session->taken_date.' '.$this->session->taken_from)->addMinutes(6));
-
-        app(MentoringReportService::class)->markNoShow($this->session->fresh(), false);
-
-        Notification::assertSentTo($tgiOne, StudentMentoringNoShow::class);
-        Notification::assertSentTo($tgiTwo, StudentMentoringNoShow::class);
-
-        Carbon::setTestNow();
-    }
-
-    #[Test]
-    public function it_does_not_notify_tgis_with_a_different_category_role(): void
-    {
-        Notification::fake();
-
-        Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-        Role::firstOrCreate(['name' => 'ATC TWR Instructor', 'guard_name' => 'web']);
-        $correctTgi = Account::factory()->create();
-        $correctTgi->assignRole('ATC APP Instructor');
-        $wrongTgi = Account::factory()->create();
-        $wrongTgi->assignRole('ATC TWR Instructor');
-
-        Carbon::setTestNow(now()->parse($this->session->taken_date.' '.$this->session->taken_from)->addMinutes(6));
-
-        app(MentoringReportService::class)->markNoShow($this->session->fresh(), false);
-
-        Notification::assertSentTo($correctTgi, StudentMentoringNoShow::class);
-        Notification::assertNotSentTo($wrongTgi, StudentMentoringNoShow::class);
-
-        Carbon::setTestNow();
-    }
-
-    #[Test]
     public function it_notifies_only_the_tgi_for_the_matching_category(): void
     {
-        Notification::fake();
-
         TrainingPosition::factory()->create([
             'cts_positions' => ['EGKK_TWR'],
             'category' => 'S2 Training',
@@ -402,7 +329,5 @@ class ConductMentoringSessionTest extends BaseTrainingPanelTestCase
 
         Notification::assertSentTo($twrTgi, StudentMentoringNoShow::class);
         Notification::assertNotSentTo($appTgi, StudentMentoringNoShow::class);
-
-        Carbon::setTestNow();
     }
 }

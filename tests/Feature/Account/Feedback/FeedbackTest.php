@@ -6,14 +6,11 @@ use App\Models\Atc\Position;
 use App\Models\Mship\Account;
 use App\Models\Mship\Feedback\Form;
 use App\Models\NetworkData\Atc;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class FeedbackTest extends TestCase
 {
-    use DatabaseTransactions;
-
     private $form;
 
     protected function setUp(): void
@@ -24,57 +21,75 @@ class FeedbackTest extends TestCase
     }
 
     #[Test]
-    public function test_it_redirects_from_feedback_form_selector_as_guest()
+    public function test_it_redirects_guests_from_the_feedback_pages()
     {
         $this->get(route('mship.feedback.new'))
             ->assertRedirect(route('landing'));
-    }
 
-    #[Test]
-    public function test_it_loads_the_feedback_form_selector()
-    {
-        $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new'))
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function test_it_redirects_from_feedback_form_as_guest()
-    {
         $this->get(route('mship.feedback.new.form', $this->form->slug))
             ->assertRedirect(route('landing'));
     }
 
     #[Test]
-    public function test_it_loads_the_feedback_form()
+    public function test_it_renders_the_feedback_form()
     {
+        $atcForm = Form::whereSlug('atc')->firstOrFail();
+
+        $response = $this->actingAs($this->user, 'web')
+            ->get(route('mship.feedback.new.form', $this->form->slug));
+
+        $response->assertSuccessful()
+            ->assertSee('feedbackStep')
+            ->assertSee('feedbackPrev')
+            ->assertSee('feedbackNext')
+            ->assertSee('feedbackSubmit')
+            ->assertSee('Step')
+            ->assertSee('of')
+            ->assertSee('feedback-page', false)
+            ->assertSee('btn-default', false)
+            ->assertSee('btn-primary', false)
+            ->assertSee('btn-success', false);
+
+        $questions = $this->form->questions()->orderBy('page')->orderBy('sequence')->get();
+
+        if ($questions->contains('required', true)) {
+            $response->assertSee('data-required="true"', false);
+        }
+        if ($questions->contains('required', false)) {
+            $response->assertSee('data-required="false"', false);
+        }
+
+        $pages = $questions->groupBy('page');
+        $response->assertSee('of '.$pages->count());
+
+        $html = $response->getContent();
+        foreach ($pages as $pageNum => $pageQuestions) {
+            foreach ($pageQuestions as $question) {
+                $this->assertStringContainsString(
+                    $question->question,
+                    $html,
+                    "Question '{$question->slug}' (page {$pageNum}) not found in response"
+                );
+            }
+        }
+
+        $atcResponse = $this->form->is($atcForm)
+            ? $response
+            : $this->actingAs($this->user, 'web')->get(route('mship.feedback.new.form', $atcForm->slug))->assertSuccessful();
+
+        $atcResponse->assertSee('getTimezoneOffset', false)
+            ->assertSee('value: zulu', false);
+    }
+
+    #[Test]
+    public function test_it_fills_only_an_integer_cid_in_the_atc_form()
+    {
+        $form = Form::whereSlug('atc')->firstOrFail();
+
         $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug))
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function test_it_fills_user_cid_in_atc_form()
-    {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
-
-        $request = $this->actingAs($this->user, 'web')
-            ->call('GET', route('mship.feedback.new.form', $form->slug), ['cid' => '1234567']);
-
-        $request->assertSuccessful();
-        $request->assertSee('value="1234567"', false);
-    }
-
-    #[Test]
-    public function test_it_does_not_reflect_a_non_integer_cid_in_the_atc_form()
-    {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+            ->call('GET', route('mship.feedback.new.form', $form->slug), ['cid' => '1234567'])
+            ->assertSuccessful()
+            ->assertSee('value="1234567"', false);
 
         $payload = '"><script>alert(document.domain)</script>';
 
@@ -86,12 +101,9 @@ class FeedbackTest extends TestCase
     }
 
     #[Test]
-    public function test_it_escapes_previously_submitted_input_when_redisplaying_the_form()
+    public function test_it_safely_redisplays_previously_submitted_input()
     {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $form = Form::whereSlug('atc')->firstOrFail();
 
         $payload = '"><script>alert(document.domain)</script>';
 
@@ -109,16 +121,8 @@ class FeedbackTest extends TestCase
             ->assertSuccessful()
             ->assertDontSee($payload, false)
             ->assertSee(e($payload), false);
-    }
 
-    #[Test]
-    public function test_it_handles_array_input_when_redisplaying_the_form()
-    {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
-
+        // Array input must not break the redisplay.
         $this->actingAs($this->user, 'web')
             ->post(route('mship.feedback.new.form.post', $form->slug), [
                 'usercid' => ['not', 'a', 'cid'],
@@ -133,26 +137,13 @@ class FeedbackTest extends TestCase
     }
 
     #[Test]
-    public function test_it_redirects_to_atc_feedback()
+    public function test_it_redirects_to_atc_feedback_keeping_only_an_integer_cid()
     {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $form = Form::whereSlug('atc')->firstOrFail();
 
-        $request = $this->actingAs($this->user, 'web')
-            ->call('GET', route('mship.feedback.redirect.atc'), ['cid' => '1234567']);
-
-        $request->assertRedirect(route('mship.feedback.new.form', [$form->slug, 'cid' => '1234567']));
-    }
-
-    #[Test]
-    public function test_it_drops_a_non_integer_cid_when_redirecting_to_atc_feedback()
-    {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $this->actingAs($this->user, 'web')
+            ->call('GET', route('mship.feedback.redirect.atc'), ['cid' => '1234567'])
+            ->assertRedirect(route('mship.feedback.new.form', [$form->slug, 'cid' => '1234567']));
 
         $this->actingAs($this->user, 'web')
             ->call('GET', route('mship.feedback.redirect.atc'), ['cid' => '"><script>alert(document.domain)</script>'])
@@ -162,14 +153,11 @@ class FeedbackTest extends TestCase
     #[Test]
     public function test_it_stores_the_atc_qualification_id_on_submission()
     {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $form = Form::whereSlug('atc')->firstOrFail();
 
         $qualification = \App\Models\Mship\Qualification::factory()->create(['type' => 'atc']);
 
-        $account = Account::factory()->create();
+        $account = Account::factory()->createQuietly();
         $account->qualifications()->attach($qualification->id);
 
         $eventTime = now()->subMinutes(10);
@@ -203,12 +191,9 @@ class FeedbackTest extends TestCase
     #[Test]
     public function test_it_rejects_feedback_submission_without_active_session()
     {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $form = Form::whereSlug('atc')->firstOrFail();
 
-        $targetAccount = Account::factory()->create();
+        $targetAccount = Account::factory()->createQuietly();
         $eventTime = now()->subMinutes(10);
 
         $formData = $this->buildFormData($form, $targetAccount, $eventTime);
@@ -222,12 +207,9 @@ class FeedbackTest extends TestCase
     #[Test]
     public function test_it_accepts_feedback_submission_with_active_session()
     {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $form = Form::whereSlug('atc')->firstOrFail();
 
-        $targetAccount = Account::factory()->create();
+        $targetAccount = Account::factory()->createQuietly();
         $eventTime = now()->subMinutes(10);
 
         // Create an active ATC session (no disconnected_at) that started before the event time
@@ -254,12 +236,9 @@ class FeedbackTest extends TestCase
     #[Test]
     public function test_it_rejects_feedback_when_session_is_outside_30_minute_window()
     {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $form = Form::whereSlug('atc')->firstOrFail();
 
-        $targetAccount = Account::factory()->create();
+        $targetAccount = Account::factory()->createQuietly();
         $eventTime = now();
 
         // Create an ATC session entirely before the 30-minute window (connected at -65min, disconnected at -35min)
@@ -287,12 +266,9 @@ class FeedbackTest extends TestCase
     #[Test]
     public function test_it_accepts_non_atc_feedback_without_active_session()
     {
-        $form = Form::where('slug', '!=', 'atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find non-ATC form');
-        }
+        $form = Form::where('slug', '!=', 'atc')->firstOrFail();
 
-        $targetAccount = Account::factory()->create();
+        $targetAccount = Account::factory()->createQuietly();
         $eventTime = now();
 
         $formData = $this->buildFormData($form, $targetAccount, $eventTime);
@@ -306,163 +282,16 @@ class FeedbackTest extends TestCase
     #[Test]
     public function test_it_rejects_a_datetime_without_a_time_component()
     {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
+        $form = Form::whereSlug('atc')->firstOrFail();
 
         $datetimeSlug = $form->questions->first(fn ($question) => $question->type->name == 'datetime')->slug;
 
-        $formData = $this->buildFormData($form, Account::factory()->create(), now()->subMinutes(10));
+        $formData = $this->buildFormData($form, Account::factory()->createQuietly(), now()->subMinutes(10));
         $formData[$datetimeSlug] = now()->format('Y/m/d');
 
         $this->actingAs($this->user, 'web')
             ->post(route('mship.feedback.new.form.post', $form->slug), $formData)
             ->assertSessionHasErrors($datetimeSlug);
-    }
-
-    #[Test]
-    public function test_it_orders_questions_by_page_then_sequence()
-    {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
-
-        $response = $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $form->slug));
-
-        $response->assertSuccessful();
-
-        $questions = $form->questions()->orderBy('page')->orderBy('sequence')->get();
-        $previousPage = 0;
-        $previousSequence = 0;
-        foreach ($questions as $question) {
-            if ($question->page === $previousPage) {
-                $this->assertGreaterThan($previousSequence, $question->sequence);
-            } else {
-                $this->assertGreaterThan($previousPage, $question->page);
-            }
-            $previousPage = $question->page;
-            $previousSequence = $question->sequence;
-        }
-    }
-
-    #[Test]
-    public function test_it_renders_feedback_page_navigation_elements()
-    {
-        $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug))
-            ->assertSuccessful()
-            ->assertSee('feedbackStep')
-            ->assertSee('feedbackPrev')
-            ->assertSee('feedbackNext')
-            ->assertSee('feedbackSubmit');
-    }
-
-    #[Test]
-    public function test_it_renders_step_indicator_with_page_count()
-    {
-        $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug))
-            ->assertSuccessful()
-            ->assertSee('Step')
-            ->assertSee('of');
-    }
-
-    #[Test]
-    public function test_it_renders_feedback_page_containers()
-    {
-        $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug))
-            ->assertSuccessful()
-            ->assertSee('feedback-page', false);
-    }
-
-    #[Test]
-    public function test_it_renders_required_data_attributes_on_form_groups()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug));
-
-        $response->assertSuccessful();
-
-        $questions = $this->form->questions()->orderBy('page')->orderBy('sequence')->get();
-        $hasRequired = $questions->contains('required', true);
-        $hasOptional = $questions->contains('required', false);
-
-        if ($hasRequired) {
-            $response->assertSee('data-required="true"', false);
-        }
-        if ($hasOptional) {
-            $response->assertSee('data-required="false"', false);
-        }
-    }
-
-    #[Test]
-    public function test_it_groups_questions_by_page_in_response()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug));
-
-        $response->assertSuccessful();
-
-        $questions = $this->form->questions()->orderBy('page')->orderBy('sequence')->get();
-        $pages = $questions->groupBy('page');
-
-        $html = $response->getContent();
-        foreach ($pages as $pageNum => $pageQuestions) {
-            foreach ($pageQuestions as $question) {
-                $this->assertStringContainsString(
-                    $question->question,
-                    $html,
-                    "Question '{$question->slug}' (page {$pageNum}) not found in response"
-                );
-            }
-        }
-    }
-
-    #[Test]
-    public function test_it_renders_multi_page_form_with_correct_step_count()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug));
-
-        $response->assertSuccessful();
-
-        $questions = $this->form->questions()->orderBy('page')->orderBy('sequence')->get();
-        $pageCount = $questions->groupBy('page')->count();
-
-        $response->assertSee('of '.$pageCount);
-    }
-
-    #[Test]
-    public function test_it_renders_navigation_buttons_for_multi_page_form()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $this->form->slug));
-
-        $response->assertSuccessful();
-
-        $response->assertSee('btn-default', false)
-            ->assertSee('btn-primary', false)
-            ->assertSee('btn-success', false);
-    }
-
-    #[Test]
-    public function test_it_defaults_datetime_picker_to_current_zulu_time()
-    {
-        $form = Form::whereSlug('atc')->first();
-        if (! $form) {
-            $this->markTestSkipped('could not find atc form');
-        }
-
-        $response = $this->actingAs($this->user, 'web')
-            ->get(route('mship.feedback.new.form', $form->slug));
-
-        $response->assertSuccessful()
-            ->assertSee('getTimezoneOffset', false)
-            ->assertSee('value: zulu', false);
     }
 
     /**

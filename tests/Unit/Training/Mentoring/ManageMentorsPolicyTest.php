@@ -26,7 +26,7 @@ class ManageMentorsPolicyTest extends TestCase
     }
 
     #[Test]
-    public function view_any_allows_atc_or_pilot_view_permissions(): void
+    public function view_any_allows_atc_or_pilot_view_permissions_and_denies_others(): void
     {
         $atcViewer = Account::factory()->create();
         $atcViewer->givePermissionTo('training.mentors.view.atc');
@@ -34,20 +34,15 @@ class ManageMentorsPolicyTest extends TestCase
         $pilotViewer = Account::factory()->create();
         $pilotViewer->givePermissionTo('training.mentors.view.pilot');
 
-        $this->assertTrue($this->policy->viewAny($atcViewer));
-        $this->assertTrue($this->policy->viewAny($pilotViewer));
-    }
-
-    #[Test]
-    public function view_any_denies_users_without_manage_mentor_permissions(): void
-    {
         $account = Account::factory()->create();
 
+        $this->assertTrue($this->policy->viewAny($atcViewer));
+        $this->assertTrue($this->policy->viewAny($pilotViewer));
         $this->assertFalse($this->policy->viewAny($account));
     }
 
     #[Test]
-    public function view_category_respects_atc_and_pilot_scopes(): void
+    public function view_and_manage_category_respect_atc_and_pilot_scopes(): void
     {
         $atcViewer = Account::factory()->create();
         $atcViewer->givePermissionTo('training.mentors.view.atc');
@@ -57,16 +52,9 @@ class ManageMentorsPolicyTest extends TestCase
 
         $this->assertTrue($this->policy->viewCategory($atcViewer, new ManageMentorsScope, $atcCategory));
         $this->assertFalse($this->policy->viewCategory($atcViewer, new ManageMentorsScope, $pilotCategory));
-    }
 
-    #[Test]
-    public function manage_category_requires_manage_permission_for_category_type(): void
-    {
         $manager = Account::factory()->create();
         $manager->givePermissionTo('training.mentors.manage.atc');
-
-        $atcCategory = MentorPermissionService::atcCategories()[0];
-        $pilotCategory = MentorPermissionService::pilotCategories()[0];
 
         $this->assertTrue($this->policy->manageCategory($manager, new ManageMentorsScope, $atcCategory));
         $this->assertFalse($this->policy->manageCategory($manager, new ManageMentorsScope, $pilotCategory));

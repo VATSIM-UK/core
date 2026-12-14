@@ -14,43 +14,28 @@ class PublicEventsIndexTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_is_publicly_accessible(): void
+    public function it_lists_published_upcoming_and_past_events_publicly(): void
     {
-        $this->get(route('site.events.index'))->assertOk();
-    }
+        $start = now('UTC')->addWeek()->setTime(18, 0);
 
-    #[Test]
-    public function it_lists_published_upcoming_events(): void
-    {
         Event::factory()->published()->create([
             'name' => 'Lorem Ipsum Dolor',
-            'start' => now()->addDays(2),
-            'end' => now()->addDays(2)->addHours(4),
+            'rostered' => true,
+            'start' => $start,
+            'end' => $start->copy()->addHours(4),
         ]);
-
-        $this->get(route('site.events.index'))
-            ->assertOk()
-            ->assertSee('Lorem Ipsum Dolor');
-    }
-
-    #[Test]
-    public function it_does_not_list_draft_events(): void
-    {
+        Event::factory()->published()->create([
+            'name' => 'Open Event',
+            'rostered' => false,
+            'start' => now()->addDays(2)->setTime(10, 0),
+            'end' => now()->addDays(2)->setTime(12, 0),
+        ]);
         Event::factory()->create([
             'name' => 'Tempor Incididunt Draft',
             'published_at' => null,
             'start' => now()->addDay(),
             'end' => now()->addDay()->addHours(2),
         ]);
-
-        $this->get(route('site.events.index'))
-            ->assertOk()
-            ->assertDontSee('Tempor Incididunt Draft');
-    }
-
-    #[Test]
-    public function it_shows_past_events_in_the_archive(): void
-    {
         Event::factory()->published()->create([
             'name' => 'Sed Do Eiusmod',
             'start' => now()->subDays(5),
@@ -59,35 +44,12 @@ class PublicEventsIndexTest extends TestCase
 
         $this->get(route('site.events.index'))
             ->assertOk()
+            ->assertSee('Lorem Ipsum Dolor')
+            ->assertDontSee('Tempor Incididunt Draft')
             ->assertSee('Past events')
-            ->assertSee('Sed Do Eiusmod');
-    }
-
-    #[Test]
-    public function it_marks_rostered_events_and_bookable_events_differently(): void
-    {
-        Event::factory()->published()->create(['name' => 'Rostered Event', 'rostered' => true, 'start' => now()->addDay(), 'end' => now()->addDay()->addHours(2)]);
-        Event::factory()->published()->create(['name' => 'Open Event', 'rostered' => false, 'start' => now()->addDays(2), 'end' => now()->addDays(2)->addHours(2)]);
-
-        $this->get(route('site.events.index'))
-            ->assertOk()
+            ->assertSee('Sed Do Eiusmod')
             ->assertSee('Rostered')
-            ->assertSee('Bookable');
-    }
-
-    #[Test]
-    public function it_marks_event_times_as_zulu_on_the_card(): void
-    {
-        $start = now('UTC')->addWeek()->setTime(18, 0);
-
-        Event::factory()->published()->create([
-            'name' => 'Zulu Time Event',
-            'start' => $start,
-            'end' => $start->copy()->addHours(4),
-        ]);
-
-        $this->get(route('site.events.index'))
-            ->assertOk()
+            ->assertSee('Bookable')
             ->assertSee('18:00Z', false)
             ->assertSee('22:00Z', false);
     }

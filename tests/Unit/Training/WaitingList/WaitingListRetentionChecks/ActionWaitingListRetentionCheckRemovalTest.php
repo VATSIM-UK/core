@@ -59,58 +59,28 @@ class ActionWaitingListRetentionCheckRemovalTest extends TestCase
     }
 
     #[Test]
-    public function it_cancels_accepted_vt_applications_when_the_waiting_list_is_a_vt_list(): void
-    {
-        $this->setWaitingListAsVt();
-
-        $application = $this->makeAcceptedApplication($this->account);
-
-        (new ActionWaitingListRetentionCheckRemoval($this->retentionCheck))->handle();
-
-        $this->assertEquals(Application::STATUS_CANCELLED, $application->fresh()->status);
-    }
-
-    #[Test]
-    public function it_cancels_all_accepted_vt_applications_when_the_account_has_multiple(): void
+    public function it_cancels_only_the_accounts_accepted_vt_applications_when_the_waiting_list_is_a_vt_list(): void
     {
         $this->setWaitingListAsVt();
 
         $applicationOne = $this->makeAcceptedApplication($this->account);
         $applicationTwo = $this->makeAcceptedApplication($this->account);
 
-        (new ActionWaitingListRetentionCheckRemoval($this->retentionCheck))->handle();
-
-        $this->assertEquals(Application::STATUS_CANCELLED, $applicationOne->fresh()->status);
-        $this->assertEquals(Application::STATUS_CANCELLED, $applicationTwo->fresh()->status);
-    }
-
-    #[Test]
-    public function it_does_not_cancel_non_accepted_vt_applications_when_the_waiting_list_is_a_vt_list(): void
-    {
-        $this->setWaitingListAsVt();
-
-        $application = Application::factory()->create([
+        $submittedApplication = Application::factory()->create([
             'account_id' => $this->account->id,
             'facility_id' => $this->facility->id,
             'status' => Application::STATUS_SUBMITTED,
         ]);
 
-        (new ActionWaitingListRetentionCheckRemoval($this->retentionCheck))->handle();
-
-        $this->assertEquals(Application::STATUS_SUBMITTED, $application->fresh()->status);
-    }
-
-    #[Test]
-    public function it_does_not_cancel_vt_applications_for_other_accounts_when_the_waiting_list_is_a_vt_list(): void
-    {
-        $this->setWaitingListAsVt();
-
         $otherAccount = Account::factory()->create();
-        $application = $this->makeAcceptedApplication($otherAccount);
+        $otherAccountApplication = $this->makeAcceptedApplication($otherAccount);
 
         (new ActionWaitingListRetentionCheckRemoval($this->retentionCheck))->handle();
 
-        $this->assertEquals(Application::STATUS_ACCEPTED, $application->fresh()->status);
+        $this->assertEquals(Application::STATUS_CANCELLED, $applicationOne->fresh()->status);
+        $this->assertEquals(Application::STATUS_CANCELLED, $applicationTwo->fresh()->status);
+        $this->assertEquals(Application::STATUS_SUBMITTED, $submittedApplication->fresh()->status);
+        $this->assertEquals(Application::STATUS_ACCEPTED, $otherAccountApplication->fresh()->status);
     }
 
     #[Test]

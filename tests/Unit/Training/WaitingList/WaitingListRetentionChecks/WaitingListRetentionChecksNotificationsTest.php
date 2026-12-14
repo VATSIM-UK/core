@@ -101,8 +101,8 @@ class WaitingListRetentionChecksNotificationsTest extends TestCase
     #[Test]
     public function it_sends_removal_email()
     {
-        $waitingList = $this->createPopulatedList();
-        $waitingListAccount = $waitingList->waitingListAccounts()->first();
+        $waitingList = $this->createList();
+        $waitingListAccount = $waitingList->addToWaitingList(Account::factory()->create(), $this->privacc);
 
         $retentionCheck = WaitingListRetentionCheck::factory()->create([
             'waiting_list_account_id' => $waitingListAccount->id,
@@ -123,43 +123,10 @@ class WaitingListRetentionChecksNotificationsTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_create_retention_check_when_notification_fails()
+    public function it_logs_error_and_does_not_create_retention_check_when_notification_fails()
     {
         $waitingList = $this->createList();
         $account = Account::factory()->create();
-
-        $waitingListAccount = $waitingList->addToWaitingList($account, $this->privacc);
-
-        // Mock the account to throw an exception when notify() is called
-        $accountMock = \Mockery::mock($account)->makePartial();
-        $accountMock->shouldReceive('notify')
-            ->once()
-            ->andThrow(new \Exception('Notification failed'));
-
-        // Create a partial mock of the waiting list account to return our mocked account
-        $waitingListAccountMock = \Mockery::mock($waitingListAccount)->makePartial();
-        $waitingListAccountMock->shouldReceive('getAttribute')
-            ->with('account')
-            ->andReturn($accountMock);
-
-        /** @var \App\Models\Training\WaitingList\WaitingListAccount $waitingListAccountMock */
-        $job = new SendWaitingListRetentionCheck($waitingListAccountMock);
-
-        // Execute the job - it should handle the exception gracefully
-        $job->handle();
-
-        // Assert that NO retention check record was created (transaction was rolled back)
-        $retentionChecks = WaitingListRetentionCheck::where('waiting_list_account_id', $waitingListAccount->id)->get();
-        $this->assertCount(0, $retentionChecks, 'No retention check should be created when notification fails');
-    }
-
-    #[Test]
-    public function it_logs_error_when_send_notification_fails()
-    {
-        $waitingList = $this->createList();
-        $account = Account::factory()->create([
-            'id' => 1,
-        ]);
 
         $waitingListAccount = $waitingList->addToWaitingList($account, $this->privacc);
 
@@ -184,6 +151,10 @@ class WaitingListRetentionChecksNotificationsTest extends TestCase
         // Execute the job - it should handle the exception gracefully
         $job->handle();
 
+        // Assert that NO retention check record was created (transaction was rolled back)
+        $retentionChecks = WaitingListRetentionCheck::where('waiting_list_account_id', $waitingListAccount->id)->get();
+        $this->assertCount(0, $retentionChecks, 'No retention check should be created when notification fails');
+
         // Assert that the error was logged correctly
         Log::shouldHaveReceived('error')
             ->once()
@@ -197,73 +168,30 @@ class WaitingListRetentionChecksNotificationsTest extends TestCase
     }
 
     #[Test]
-    public function it_commits_transaction_when_notification_succeeds()
+    public function it_sends_vt_specific_or_standard_email_view_depending_on_the_waiting_list()
     {
-        $waitingList = $this->createList();
         $account = Account::factory()->create([
             'id' => 1,
         ]);
 
-        $waitingListAccount = $waitingList->addToWaitingList($account, $this->privacc);
+        foreach ([
+            true => 'emails.training.waiting_list_retention_check_vt',
+            false => 'emails.training.waiting_list_retention_check',
+        ] as $isVt => $expectedView) {
+            $waitingList = $this->createList(['feature_toggles' => ['is_vt' => (bool) $isVt]]);
+            $waitingListAccount = $waitingList->addToWaitingList($account, $this->privacc);
 
-        $job = new SendWaitingListRetentionCheck($waitingListAccount);
-        $job->handle();
+            $job = new SendWaitingListRetentionCheck($waitingListAccount);
+            $job->handle();
 
-        // Assert that the retention check record was created and persisted (transaction was committed)
-        $retentionCheck = WaitingListRetentionCheck::where('waiting_list_account_id', $waitingListAccount->id)
-            ->where('status', WaitingListRetentionCheck::STATUS_PENDING)
-            ->first();
+            $retentionCheck = WaitingListRetentionCheck::where('waiting_list_account_id', $waitingListAccount->id)
+                ->where('status', WaitingListRetentionCheck::STATUS_PENDING)
+                ->first();
 
-        $this->assertNotNull($retentionCheck, 'Retention check should be created when notification succeeds');
-        $this->assertEquals(WaitingListRetentionCheck::STATUS_PENDING, $retentionCheck->status);
-        $this->assertNotNull($retentionCheck->token);
-        $this->assertTrue($retentionCheck->expires_at->isFuture());
-        $this->assertNotNull($retentionCheck->email_sent_at);
-    }
+            $notification = new WaitingListRetentionCheckAccountNotification($retentionCheck);
+            $mailMessage = $notification->toMail($account);
 
-    #[Test]
-    public function it_sends_vt_specific_email_view_for_vt_waiting_lists()
-    {
-        $waitingList = $this->createList(['feature_toggles' => ['is_vt' => true]]);
-        $account = Account::factory()->create([
-            'id' => 1,
-        ]);
-
-        $waitingListAccount = $waitingList->addToWaitingList($account, $this->privacc);
-
-        $job = new SendWaitingListRetentionCheck($waitingListAccount);
-        $job->handle();
-
-        $retentionCheck = WaitingListRetentionCheck::where('waiting_list_account_id', $waitingListAccount->id)
-            ->where('status', WaitingListRetentionCheck::STATUS_PENDING)
-            ->first();
-
-        $notification = new WaitingListRetentionCheckAccountNotification($retentionCheck);
-        $mailMessage = $notification->toMail($account);
-
-        $this->assertEquals('emails.training.waiting_list_retention_check_vt', $mailMessage->view);
-    }
-
-    #[Test]
-    public function it_sends_standard_email_view_for_non_vt_waiting_lists()
-    {
-        $waitingList = $this->createList(['feature_toggles' => ['is_vt' => false]]);
-        $account = Account::factory()->create([
-            'id' => 1,
-        ]);
-
-        $waitingListAccount = $waitingList->addToWaitingList($account, $this->privacc);
-
-        $job = new SendWaitingListRetentionCheck($waitingListAccount);
-        $job->handle();
-
-        $retentionCheck = WaitingListRetentionCheck::where('waiting_list_account_id', $waitingListAccount->id)
-            ->where('status', WaitingListRetentionCheck::STATUS_PENDING)
-            ->first();
-
-        $notification = new WaitingListRetentionCheckAccountNotification($retentionCheck);
-        $mailMessage = $notification->toMail($account);
-
-        $this->assertEquals('emails.training.waiting_list_retention_check', $mailMessage->view);
+            $this->assertEquals($expectedView, $mailMessage->view);
+        }
     }
 }

@@ -10,18 +10,21 @@ use Tests\TestCase;
 class RememberMeCookieTest extends TestCase
 {
     #[Test]
-    public function it_ignores_a_remember_cookie_whose_token_no_longer_matches(): void
+    public function it_rejects_remember_cookies_with_a_stale_token_or_invalid_hash(): void
     {
         $account = Account::factory()->createQuietly();
         $account->forceFill(['remember_token' => 'current-token'])->saveQuietly();
 
-        $recaller = $account->id.'|stale-token|'.$this->cookieHash('irrelevant');
+        foreach ([
+            $account->id.'|stale-token|'.$this->cookieHash('irrelevant'),
+            $account->id.'|current-token|'.$this->cookieHash('stale-hash'),
+        ] as $recaller) {
+            $this->withCookie($this->recallerName(), $recaller)
+                ->get(route('site.join'))
+                ->assertOk();
 
-        $this->withCookie($this->recallerName(), $recaller)
-            ->get(route('site.join'))
-            ->assertOk();
-
-        $this->assertGuest();
+            $this->assertGuest();
+        }
     }
 
     #[Test]
@@ -37,21 +40,6 @@ class RememberMeCookieTest extends TestCase
             ->assertOk();
 
         $this->assertAuthenticatedAs($account, 'web');
-    }
-
-    #[Test]
-    public function it_rejects_a_remember_cookie_with_an_invalid_hash(): void
-    {
-        $account = Account::factory()->createQuietly();
-        $account->forceFill(['remember_token' => 'current-token'])->saveQuietly();
-
-        $recaller = $account->id.'|current-token|'.$this->cookieHash('stale-hash');
-
-        $this->withCookie($this->recallerName(), $recaller)
-            ->get(route('site.join'))
-            ->assertOk();
-
-        $this->assertGuest();
     }
 
     private function cookieHash(string $passwordHash): string

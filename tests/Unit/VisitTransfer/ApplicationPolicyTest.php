@@ -6,7 +6,6 @@ use App\Enums\VTCheckStatus;
 use App\Models\Mship\Account;
 use App\Models\VisitTransfer\Application;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ApplicationPolicyTest extends TestCase
@@ -31,15 +30,19 @@ class ApplicationPolicyTest extends TestCase
             [Application::STATUS_CANCELLED, VTCheckStatus::Failed, false, false, false],
             [Application::STATUS_IN_PROGRESS, VTCheckStatus::Failed, false, true, false],
             [Application::STATUS_SUBMITTED, VTCheckStatus::Passed, true, true, false],
-            [Application::STATUS_SUBMITTED, VTCheckStatus::Passed, true, true, false],
-            [Application::STATUS_SUBMITTED, VTCheckStatus::Passed, true, true, false],
             [Application::STATUS_UNDER_REVIEW, VTCheckStatus::Passed, true, true, false],
             [Application::STATUS_ACCEPTED, VTCheckStatus::Passed, false, false, true],
         ];
     }
 
-    #[DataProvider('providerApplicationState')]
-    public function test_actions_policy($status, $checks_met, $can_accept, $can_reject, $can_complete)
+    public function test_actions_policy()
+    {
+        foreach (self::providerApplicationState() as [$status, $checks_met, $can_accept, $can_reject, $can_complete]) {
+            $this->assertActionsPolicy($status, $checks_met, $can_accept, $can_reject, $can_complete);
+        }
+    }
+
+    private function assertActionsPolicy($status, $checks_met, $can_accept, $can_reject, $can_complete): void
     {
         $application = Application::factory()->create([
             'status' => $status,
@@ -68,30 +71,28 @@ class ApplicationPolicyTest extends TestCase
         $this->assertFalse($policy->accept($this->user, $application));
     }
 
-    public function test_change_facility_is_allowed_for_accepted_application()
+    public function test_change_facility_and_reopen_for_review_policies()
     {
+        $policy = app(\App\Policies\VisitTransfer\ApplicationPolicy::class);
+
+        // Change facility is allowed for an accepted application
         $application = Application::factory()->create([
             'status' => Application::STATUS_ACCEPTED,
         ]);
 
-        $policy = app(\App\Policies\VisitTransfer\ApplicationPolicy::class);
-
         $this->assertTrue($policy->changeFacility($this->user, $application));
-    }
 
-    public function test_reopen_for_review_is_allowed_for_rejected_application()
-    {
-        $application = Application::factory()->create([
+        // Reopen for review is allowed for a rejected application
+        $rejected = Application::factory()->create([
             'status' => Application::STATUS_REJECTED,
         ]);
 
-        $policy = app(\App\Policies\VisitTransfer\ApplicationPolicy::class);
+        $this->assertTrue($policy->reopenForReview($this->user, $rejected));
 
-        $this->assertTrue($policy->reopenForReview($this->user, $application));
-    }
+        // ...but requires the accept permission
+        $this->assertFalse($policy->reopenForReview(Account::factory()->create(), $rejected));
 
-    public function test_reopen_for_review_is_not_allowed_for_non_rejected_application()
-    {
+        // Reopen for review is not allowed for a non-rejected application
         foreach ([
             Application::STATUS_SUBMITTED,
             Application::STATUS_UNDER_REVIEW,
@@ -103,21 +104,7 @@ class ApplicationPolicyTest extends TestCase
                 'status' => $status,
             ]);
 
-            $policy = app(\App\Policies\VisitTransfer\ApplicationPolicy::class);
-
-            $this->assertFalse($policy->reopenForReview($this->user, $application));
+            $this->assertFalse($policy->reopenForReview($this->user, $application), $status);
         }
-    }
-
-    public function test_reopen_for_review_requires_accept_permission()
-    {
-        $user = Account::factory()->create();
-        $application = Application::factory()->create([
-            'status' => Application::STATUS_REJECTED,
-        ]);
-
-        $policy = app(\App\Policies\VisitTransfer\ApplicationPolicy::class);
-
-        $this->assertFalse($policy->reopenForReview($user, $application));
     }
 }

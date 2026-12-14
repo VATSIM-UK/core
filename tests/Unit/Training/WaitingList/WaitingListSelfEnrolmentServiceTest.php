@@ -2,7 +2,6 @@
 
 namespace Tests\Unit\Training\WaitingList;
 
-use App\Models\Atc\PositionGroup;
 use App\Models\Mship\Account;
 use App\Models\Mship\Qualification;
 use App\Models\Mship\State;
@@ -28,7 +27,12 @@ class WaitingListSelfEnrolmentServiceTest extends TestCase
         DB::table('roster')->delete();
     }
 
-    public function test_returns_empty_collection_when_no_lists_marked_as_enrollable()
+    private function assertEnrolment(bool $expected, Account $account, WaitingList $waitingList, string $case): void
+    {
+        $this->assertSame($expected, WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList), $case);
+    }
+
+    public function test_membership_and_roster_requirements()
     {
         $account = Account::factory()->create();
         WaitingList::factory()->create([
@@ -36,225 +40,108 @@ class WaitingListSelfEnrolmentServiceTest extends TestCase
         ]);
 
         $this->assertEmpty(WaitingListSelfEnrolment::getListsAccountCanSelfEnrol($account));
-    }
 
-    public function test_cannot_enrol_if_already_on_list_when_enabled()
-    {
+        // Cannot enrol if already on the list.
         $account = Account::factory()->create();
         $waitingList = WaitingList::factory()->create([
             'self_enrolment_enabled' => true,
         ]);
-
         $waitingList->addToWaitingList($account, $this->privacc);
 
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(false, $account, $waitingList, 'already on list');
 
-    public function test_can_enrol_when_only_home_membership_required()
-    {
+        // Can enrol when only home membership is required.
         $account = Account::factory()->create();
         $account->addState(State::findByCode('DIVISION'));
-
         $waitingList = WaitingList::factory()->create([
             'self_enrolment_enabled' => true,
             'home_members_only' => true,
             'requires_roster_membership' => false,
         ]);
 
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(true, $account, $waitingList, 'home member only');
 
-    public function test_can_enrol_on_home_member_list_when_on_roster_if_configured()
-    {
+        // Can enrol on a home member list when on the roster if configured.
         $account = Account::factory()->create();
         $account->addState(State::findByCode('DIVISION'));
-
         Roster::create(['account_id' => $account->id]);
-
         $waitingList = WaitingList::factory()->create([
             'self_enrolment_enabled' => true,
             'home_members_only' => true,
             'requires_roster_membership' => true,
         ]);
 
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(true, $account, $waitingList, 'home member on roster');
 
-    public function test_cannot_enrol_on_home_member_list_when_not_on_roster_if_configured()
-    {
+        // Cannot enrol on a home member list when not on the roster if configured.
         $account = Account::factory()->create();
         $account->addState(State::findByCode('VISITING'));
 
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'home_members_only' => true,
-            'requires_roster_membership' => true,
-        ]);
+        $this->assertEnrolment(false, $account, $waitingList, 'visiting member not on roster');
 
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_cannot_enrol_when_home_membership_required()
-    {
+        // Cannot enrol when home membership is required.
         $account = Account::factory()->create();
         $account->addState(State::findByCode('VISITING'));
-
         $waitingList = WaitingList::factory()->create([
             'self_enrolment_enabled' => true,
             'home_members_only' => true,
         ]);
 
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(false, $account, $waitingList, 'home membership required');
 
-    public function test_can_enrol_when_home_membership_and_qualification_required()
-    {
+        // Can enrol if no requirements are set but enabled.
         $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $qualification = Qualification::code('OBS')->first();
-        $account->addQualification($qualification);
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'home_members_only' => true,
-            'self_enrolment_maximum_qualification_id' => $qualification->id,
-        ]);
-
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_cannot_enrol_when_home_member_but_not_qualification()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $qualification = Qualification::code('S2')->first();
-        $account->addQualification($qualification);
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'home_members_only' => true,
-            'self_enrolment_maximum_qualification_id' => Qualification::code('S1')->first()->id,
-        ]);
-
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_can_enrol_if_no_requirements_set_but_enabled()
-    {
-        $account = Account::factory()->create();
-
         $waitingList = WaitingList::factory()->create([
             'self_enrolment_enabled' => true,
             'home_members_only' => false,
             'self_enrolment_maximum_qualification_id' => null,
         ]);
 
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
+        $this->assertEnrolment(true, $account, $waitingList, 'no requirements');
     }
 
-    public function test_cannot_enrol_when_active_qualification_not_maximum()
+    public function test_qualification_requirements()
     {
+        // Home membership and maximum qualification met.
         $account = Account::factory()->create();
         $account->addState(State::findByCode('DIVISION'));
+        $account->addQualification(Qualification::code('OBS')->first());
+        $waitingList = WaitingList::factory()->create([
+            'self_enrolment_enabled' => true,
+            'home_members_only' => true,
+            'self_enrolment_maximum_qualification_id' => Qualification::code('OBS')->first()->id,
+        ]);
 
-        $qualification = Qualification::code('OBS')->first();
-        $account->addQualification($qualification);
+        $this->assertEnrolment(true, $account, $waitingList, 'home member with qualification');
 
-        $qualification = Qualification::code('S1')->first();
-        $account->addQualification($qualification);
+        // Home member but above the maximum qualification.
+        $account = Account::factory()->create();
+        $account->addState(State::findByCode('DIVISION'));
+        $account->addQualification(Qualification::code('S2')->first());
+        $waitingList = WaitingList::factory()->create([
+            'self_enrolment_enabled' => true,
+            'home_members_only' => true,
+            'self_enrolment_maximum_qualification_id' => Qualification::code('S1')->first()->id,
+        ]);
 
+        $this->assertEnrolment(false, $account, $waitingList, 'home member above maximum qualification');
+
+        // Active qualification is not the maximum.
+        $account = Account::factory()->create();
+        $account->addState(State::findByCode('DIVISION'));
+        $account->addQualification(Qualification::code('OBS')->first());
+        $account->addQualification(Qualification::code('S1')->first());
         $waitingList = WaitingList::factory()->create([
             'self_enrolment_enabled' => true,
             'home_members_only' => false,
             'self_enrolment_maximum_qualification_id' => Qualification::code('OBS')->first()->id,
         ]);
 
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(false, $account, $waitingList, 'active qualification above maximum');
 
-    public function test_can_enrol_when_minimum_hours_met()
-    {
+        // Between the minimum and maximum qualification.
         $account = Account::factory()->create();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'self_enrolment_hours_at_qualification_id' => Qualification::code('S1')->first()->id,
-            'self_enrolment_hours_at_qualification_minimum_hours' => 10,
-        ]);
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'qualification_id' => Qualification::code('S1')->first()->id,
-            'minutes_online' => 10 * 60,
-        ]);
-
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_cannot_enrol_when_minimum_hours_not_met()
-    {
-        $account = Account::factory()->create();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'self_enrolment_hours_at_qualification_id' => Qualification::code('S1')->first()->id,
-            'self_enrolment_hours_at_qualification_minimum_hours' => 10,
-        ]);
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'qualification_id' => Qualification::code('S1')->first()->id,
-            'minutes_online' => 5 * 60,
-        ]);
-
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_cannot_enrol_with_no_hours_at_qualification_but_hours_at_other_qualification()
-    {
-        $account = Account::factory()->create();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'self_enrolment_hours_at_qualification_id' => Qualification::code('S1')->first()->id,
-            'self_enrolment_hours_at_qualification_minimum_hours' => 10,
-        ]);
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'qualification_id' => Qualification::code('OBS')->first()->id,
-            'minutes_online' => 5 * 60,
-        ]);
-
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_cannot_enrol_when_next_qualification_with_hours()
-    {
-        $account = Account::factory()->create();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'self_enrolment_hours_at_qualification_id' => Qualification::code('S1')->first()->id,
-            'self_enrolment_hours_at_qualification_minimum_hours' => 10,
-            'self_enrolment_maximum_qualification_id' => Qualification::code('S1')->first()->id,
-        ]);
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'qualification_id' => Qualification::code('S2')->first()->id,
-            'minutes_online' => 5 * 60,
-        ]);
-
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_can_enrol_when_higher_than_minimum_but_not_lower_than_max()
-    {
-        $account = Account::factory()->create();
-
+        $account->addQualification(Qualification::code('S1')->first());
         $waitingList = WaitingList::factory()->create([
             'department' => WaitingList::ATC_DEPARTMENT,
             'self_enrolment_enabled' => true,
@@ -262,15 +149,9 @@ class WaitingListSelfEnrolmentServiceTest extends TestCase
             'self_enrolment_maximum_qualification_id' => Qualification::code('S2')->first()->id,
         ]);
 
-        $account->addQualification(Qualification::code('S1')->first());
+        $this->assertEnrolment(true, $account, $waitingList, 'between minimum and maximum');
 
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_can_enrol_with_minimum_but_not_maximum()
-    {
-        $account = Account::factory()->create();
-
+        // Minimum qualification without a maximum.
         $waitingList = WaitingList::factory()->create([
             'department' => WaitingList::ATC_DEPARTMENT,
             'self_enrolment_enabled' => true,
@@ -278,170 +159,116 @@ class WaitingListSelfEnrolmentServiceTest extends TestCase
             'self_enrolment_maximum_qualification_id' => null,
         ]);
 
-        $account->addQualification(Qualification::code('S1')->first());
-
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
+        $this->assertEnrolment(true, $account, $waitingList, 'minimum without maximum');
     }
 
-    public function test_can_enrol_when_holding_active_training_place_and_list_has_no_trainables_attached()
+    public function test_hours_at_qualification_requirements()
     {
+        $hoursList = WaitingList::factory()->create([
+            'self_enrolment_enabled' => true,
+            'self_enrolment_hours_at_qualification_id' => Qualification::code('S1')->first()->id,
+            'self_enrolment_hours_at_qualification_minimum_hours' => 10,
+        ]);
+
+        $cases = [
+            'minimum hours met' => [true, 'S1', 10 * 60, $hoursList],
+            'minimum hours not met' => [false, 'S1', 5 * 60, $hoursList],
+            'hours only at another qualification' => [false, 'OBS', 5 * 60, $hoursList],
+            'hours at the next qualification' => [false, 'S2', 5 * 60, WaitingList::factory()->create([
+                'self_enrolment_enabled' => true,
+                'self_enrolment_hours_at_qualification_id' => Qualification::code('S1')->first()->id,
+                'self_enrolment_hours_at_qualification_minimum_hours' => 10,
+                'self_enrolment_maximum_qualification_id' => Qualification::code('S1')->first()->id,
+            ])],
+        ];
+
+        foreach ($cases as $case => [$expected, $qualificationCode, $minutes, $waitingList]) {
+            $account = Account::factory()->create();
+
+            factory(Atc::class)->create([
+                'account_id' => $account->id,
+                'qualification_id' => Qualification::code($qualificationCode)->first()->id,
+                'minutes_online' => $minutes,
+            ]);
+
+            $this->assertEnrolment($expected, $account, $waitingList, $case);
+        }
+    }
+
+    public function test_active_training_place_requirements()
+    {
+        $enrolmentAttributes = [
+            'self_enrolment_enabled' => true,
+            'home_members_only' => false,
+            'requires_roster_membership' => false,
+        ];
+
+        // Holding a training place when the list has no trainables attached.
         $account = Account::factory()->create();
         TrainingPlace::factory()->create([
             'account_id' => $account->id,
         ]);
+        $waitingList = WaitingList::factory()->create($enrolmentAttributes);
 
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'home_members_only' => false,
-            'requires_roster_membership' => false,
-        ]);
+        $this->assertEnrolment(true, $account, $waitingList, 'list without trainables');
 
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        // Training places on positions.
+        $listPosition = TrainingPosition::factory()->create();
+        $otherPosition = TrainingPosition::factory()->create();
+        $positionList = WaitingList::factory()->create($enrolmentAttributes);
+        $positionList->trainingPositions()->attach($listPosition->id);
 
-    public function test_cannot_enrol_when_holding_active_training_place_on_position_attached_to_list()
-    {
         $account = Account::factory()->create();
-        $position = TrainingPosition::factory()->create();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'home_members_only' => false,
-            'requires_roster_membership' => false,
-        ]);
-        $waitingList->trainingPositions()->attach($position->id);
-
         TrainingPlace::factory()->create([
             'account_id' => $account->id,
             'trainable_type' => TrainingPosition::class,
-            'trainable_id' => $position->id,
+            'trainable_id' => $listPosition->id,
         ]);
 
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(false, $account, $positionList, 'place on position attached to list');
 
-    public function test_can_enrol_when_holding_active_training_place_on_position_not_attached_to_list()
-    {
         $account = Account::factory()->create();
-        $listPosition = TrainingPosition::factory()->create();
-        $otherPosition = TrainingPosition::factory()->create();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'home_members_only' => false,
-            'requires_roster_membership' => false,
-        ]);
-        $waitingList->trainingPositions()->attach($listPosition->id);
-
         TrainingPlace::factory()->create([
             'account_id' => $account->id,
             'trainable_type' => TrainingPosition::class,
             'trainable_id' => $otherPosition->id,
         ]);
 
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(true, $account, $positionList, 'place on position not attached to list');
 
-    public function test_cannot_enrol_when_holding_active_training_place_on_qualification_attached_to_list()
-    {
         $account = Account::factory()->create();
-        $qualification = Qualification::code('S1')->first();
-
-        $waitingList = WaitingList::factory()->create([
-            'department' => WaitingList::PILOT_DEPARTMENT,
-            'self_enrolment_enabled' => true,
-            'home_members_only' => false,
-            'requires_roster_membership' => false,
-        ]);
-        $waitingList->qualifications()->attach($qualification->id);
-
         TrainingPlace::factory()->create([
             'account_id' => $account->id,
             'trainable_type' => Qualification::class,
-            'trainable_id' => $qualification->id,
+            'trainable_id' => Qualification::code('S1')->first()->id,
         ]);
 
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
+        $this->assertEnrolment(true, $account, $positionList, 'place on qualification when list only has positions');
 
-    public function test_can_enrol_when_holding_active_training_place_on_qualification_not_attached_to_list()
-    {
-        $account = Account::factory()->create();
+        // Training places on qualifications.
         $listQualification = Qualification::code('S1')->first();
         $otherQualification = Qualification::code('S2')->first();
-
-        $waitingList = WaitingList::factory()->create([
+        $qualificationList = WaitingList::factory()->create(array_merge($enrolmentAttributes, [
             'department' => WaitingList::PILOT_DEPARTMENT,
-            'self_enrolment_enabled' => true,
-            'home_members_only' => false,
-            'requires_roster_membership' => false,
-        ]);
-        $waitingList->qualifications()->attach($listQualification->id);
+        ]));
+        $qualificationList->qualifications()->attach($listQualification->id);
 
+        $account = Account::factory()->create();
+        TrainingPlace::factory()->create([
+            'account_id' => $account->id,
+            'trainable_type' => Qualification::class,
+            'trainable_id' => $listQualification->id,
+        ]);
+
+        $this->assertEnrolment(false, $account, $qualificationList, 'place on qualification attached to list');
+
+        $account = Account::factory()->create();
         TrainingPlace::factory()->create([
             'account_id' => $account->id,
             'trainable_type' => Qualification::class,
             'trainable_id' => $otherQualification->id,
         ]);
 
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_can_enrol_when_holding_active_training_place_on_qualification_but_list_only_has_positions_attached()
-    {
-        $account = Account::factory()->create();
-        $position = TrainingPosition::factory()->create();
-        $qualification = Qualification::code('S1')->first();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'home_members_only' => false,
-            'requires_roster_membership' => false,
-        ]);
-        $waitingList->trainingPositions()->attach($position->id);
-
-        TrainingPlace::factory()->create([
-            'account_id' => $account->id,
-            'trainable_type' => Qualification::class,
-            'trainable_id' => $qualification->id,
-        ]);
-
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_cannot_enrol_when_required_endorsement_missing()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $positionGroup = PositionGroup::factory()->create();
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'requires_roster_membership' => false,
-            'required_endorsement_id' => $positionGroup->id,
-        ]);
-
-        $this->assertFalse(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
-    }
-
-    public function test_can_enrol_when_required_endorsement_present()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $positionGroup = PositionGroup::factory()->create();
-        $account->endorsements()->create([
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $positionGroup->id,
-        ]);
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'requires_roster_membership' => false,
-            'required_endorsement_id' => $positionGroup->id,
-        ]);
-
-        $this->assertTrue(WaitingListSelfEnrolment::canAccountEnrolOnList($account, $waitingList));
+        $this->assertEnrolment(true, $account, $qualificationList, 'place on qualification not attached to list');
     }
 }

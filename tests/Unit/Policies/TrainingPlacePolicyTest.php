@@ -26,8 +26,9 @@ class TrainingPlacePolicyTest extends TestCase
     }
 
     #[Test]
-    public function view_any_allows_when_user_has_atc_or_pilot_view_permission(): void
+    public function view_respects_department_permissions(): void
     {
+        // view any allows when user has atc or pilot view permission
         $atcOnly = Account::factory()->create();
         $atcOnly->givePermissionTo('training.training-places.view.atc');
 
@@ -39,20 +40,14 @@ class TrainingPlacePolicyTest extends TestCase
         $this->assertTrue($this->policy->viewAny($atcOnly));
         $this->assertTrue($this->policy->viewAny($pilotOnly));
         $this->assertFalse($this->policy->viewAny($neither));
-    }
 
-    #[Test]
-    public function view_any_allows_wildcard_view_permission(): void
-    {
+        // view any allows wildcard view permission
         $account = Account::factory()->create();
         $account->givePermissionTo('training.training-places.view.*');
 
         $this->assertTrue($this->policy->viewAny($account));
-    }
 
-    #[Test]
-    public function view_respects_department_permissions(): void
-    {
+        // view respects department permissions
         $atcPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
             ->forTrainingPosition(TrainingPosition::factory()->create())
             ->create());
@@ -75,11 +70,8 @@ class TrainingPlacePolicyTest extends TestCase
 
         $this->assertTrue($this->policy->view($pilotOnly, $pilotPlace));
         $this->assertFalse($this->policy->view($pilotOnly, $atcPlace));
-    }
 
-    #[Test]
-    public function view_allows_wildcard_for_either_department(): void
-    {
+        // view allows wildcard for either department
         $atcPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
             ->forTrainingPosition(TrainingPosition::factory()->create())
             ->create());
@@ -98,11 +90,8 @@ class TrainingPlacePolicyTest extends TestCase
         $this->assertTrue($this->policy->view($account, $pilotPlace));
         $this->assertTrue($this->policy->canViewDepartment($account, WaitingList::ATC_DEPARTMENT));
         $this->assertTrue($this->policy->canViewDepartment($account, WaitingList::PILOT_DEPARTMENT));
-    }
 
-    #[Test]
-    public function view_allows_both_department_permissions_together(): void
-    {
+        // view allows both department permissions together
         $atcPlace = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()
             ->forTrainingPosition(TrainingPosition::factory()->create())
             ->create());
@@ -126,39 +115,31 @@ class TrainingPlacePolicyTest extends TestCase
     }
 
     #[Test]
-    public function create_adhoc_with_atc_permission_allows_atc_department_via_gate(): void
+    public function create_adhoc_respects_permissions(): void
     {
+        // create adhoc with atc permission allows atc department via gate
         $account = Account::factory()->create();
         $account->givePermissionTo('training.training-places.create-adhoc.atc');
 
         $this->assertTrue($account->can('createAdhoc', [TrainingPlace::class, WaitingList::ATC_DEPARTMENT]));
         $this->assertFalse($account->can('createAdhoc', [TrainingPlace::class, WaitingList::PILOT_DEPARTMENT]));
-    }
 
-    #[Test]
-    public function create_adhoc_with_pilot_permission_allows_pilot_department_via_gate(): void
-    {
+        // create adhoc with pilot permission allows pilot department via gate
         $account = Account::factory()->create();
         $account->givePermissionTo('training.training-places.create-adhoc.pilot');
 
         $this->assertTrue($account->can('createAdhoc', [TrainingPlace::class, WaitingList::PILOT_DEPARTMENT]));
         $this->assertFalse($account->can('createAdhoc', [TrainingPlace::class, WaitingList::ATC_DEPARTMENT]));
-    }
 
-    #[Test]
-    public function create_adhoc_with_bare_permission_allows_either_department(): void
-    {
+        // create adhoc with bare permission allows either department
         $account = Account::factory()->create();
         $account->givePermissionTo('training.training-places.create-adhoc');
 
         $this->assertTrue($account->can('createAdhoc', [TrainingPlace::class, WaitingList::ATC_DEPARTMENT]));
         $this->assertTrue($account->can('createAdhoc', [TrainingPlace::class, WaitingList::PILOT_DEPARTMENT]));
         $this->assertTrue($this->policy->createAdhoc($account));
-    }
 
-    #[Test]
-    public function create_adhoc_without_permission_denies(): void
-    {
+        // create adhoc without permission denies
         $account = Account::factory()->create();
 
         $this->assertFalse($account->can('createAdhoc', [TrainingPlace::class, WaitingList::ATC_DEPARTMENT]));

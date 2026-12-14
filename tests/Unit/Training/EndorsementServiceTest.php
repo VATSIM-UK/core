@@ -18,8 +18,6 @@ class EndorsementServiceTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private TrainingPlace $trainingPlace;
-
     private Position $position;
 
     private Account $student;
@@ -34,317 +32,97 @@ class EndorsementServiceTest extends TestCase
         $this->position = Position::factory()->create([
             'callsign' => 'EGBB_TWR',
         ]);
+    }
 
-        // Create a training position linked to the position
+    private function createTrainingPlace(): TrainingPlace
+    {
         $trainingPosition = TrainingPosition::factory()->create([
             'position_id' => $this->position->id,
         ]);
 
-        // Create waiting list and add student
         $waitingList = WaitingList::factory()->create();
         $waitingListAccount = $waitingList->addToWaitingList($this->student, $this->privacc);
 
-        // Create a training place
-        $this->trainingPlace = TrainingPlace::factory()->create([
+        return TrainingPlace::factory()->create([
             'waiting_list_account_id' => $waitingListAccount->id,
             'training_position_id' => $trainingPosition->id,
             'created_at' => now()->subDays(30),
         ]);
     }
 
-    public function test_get_solo_endorsements_for_training_place_returns_only_direct_position_matches()
+    private function endorse(Position $position, array $attributes = [], ?Account $account = null): Endorsement
     {
-        // Create endorsement for the exact position
-        $directEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
+        return Endorsement::factory()->create(array_merge([
+            'account_id' => ($account ?? $this->student)->id,
             'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
+            'endorsable_id' => $position->id,
             'expires_at' => now()->addDays(30),
             'created_at' => now()->subDays(10),
-        ]);
-
-        // Create another position with same suffix
-        $relatedPosition = Position::factory()->create([
-            'callsign' => 'EGLL_TWR',
-        ]);
-
-        // Create endorsement for related position (should not be included)
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $relatedPosition->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        $result = EndorsementService::getSoloEndorsementsForTrainingPlace($this->trainingPlace)->get();
-
-        $this->assertCount(1, $result);
-        $this->assertEquals($directEndorsement->id, $result->first()->id);
+        ], $attributes));
     }
 
-    public function test_get_solo_endorsements_only_returns_endorsements_after_training_place_start_date()
+    public function test_get_solo_endorsements_for_training_place_only_returns_matching_endorsements()
     {
-        // Create endorsement before training place started (should not be included)
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(60), // Before training place created
-        ]);
+        $trainingPlace = $this->createTrainingPlace();
 
-        // Create endorsement after training place started (should be included)
-        $validEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10), // After training place created
-        ]);
+        $validEndorsement = $this->endorse($this->position);
 
-        $result = EndorsementService::getSoloEndorsementsForTrainingPlace($this->trainingPlace)->get();
+        // Related position with the same suffix (should not be included)
+        $this->endorse(Position::factory()->create(['callsign' => 'EGLL_TWR']));
 
-        $this->assertCount(1, $result);
-        $this->assertEquals($validEndorsement->id, $result->first()->id);
-    }
+        // Created before the training place started (should not be included)
+        $this->endorse($this->position, ['created_at' => now()->subDays(60)]);
 
-    public function test_get_solo_endorsements_only_returns_endorsements_with_expiry_dates()
-    {
-        // Create permanent endorsement (should not be included)
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => null,
-            'created_at' => now()->subDays(10),
-        ]);
+        // Permanent endorsement without expiry (should not be included)
+        $this->endorse($this->position, ['expires_at' => null]);
 
-        // Create solo endorsement with expiry (should be included)
-        $soloEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
+        // Endorsement for a different student (should not be included)
+        $this->endorse($this->position, [], Account::factory()->create());
 
-        $result = EndorsementService::getSoloEndorsementsForTrainingPlace($this->trainingPlace)->get();
-
-        $this->assertCount(1, $result);
-        $this->assertEquals($soloEndorsement->id, $result->first()->id);
-    }
-
-    public function test_get_all_solo_endorsements_includes_related_positions_by_suffix()
-    {
-        // Create endorsement for the direct position
-        $directEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        // Create positions with same suffix (TWR)
-        $relatedPosition1 = Position::factory()->create([
-            'callsign' => 'EGLL_TWR',
-        ]);
-
-        $relatedPosition2 = Position::factory()->create([
-            'callsign' => 'EGKK_TWR',
-        ]);
-
-        // Create position with different suffix (should not be included)
-        $differentPosition = Position::factory()->create([
-            'callsign' => 'EGBB_APP',
-        ]);
-
-        // Create endorsements for related positions
-        $relatedEndorsement1 = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $relatedPosition1->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        $relatedEndorsement2 = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $relatedPosition2->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        // Create endorsement for different suffix (should not be included)
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $differentPosition->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        $result = EndorsementService::getAllSoloEndorsementsIncludingRelatedPositionsForTrainingPlace($this->trainingPlace)->get();
-
-        $this->assertCount(3, $result);
-        $endorsementIds = $result->pluck('id')->toArray();
-        $this->assertContains($directEndorsement->id, $endorsementIds);
-        $this->assertContains($relatedEndorsement1->id, $endorsementIds);
-        $this->assertContains($relatedEndorsement2->id, $endorsementIds);
-    }
-
-    public function test_get_all_solo_endorsements_adds_category_column()
-    {
-        // Create direct position endorsement
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        // Create related position endorsement
-        $relatedPosition = Position::factory()->create([
-            'callsign' => 'EGLL_TWR',
-        ]);
-
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $relatedPosition->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        $result = EndorsementService::getAllSoloEndorsementsIncludingRelatedPositionsForTrainingPlace($this->trainingPlace)->get();
-
-        // Check that endorsement_category column exists
-        $this->assertTrue($result->first()->offsetExists('endorsement_category'));
-
-        // Check categories are correct
-        $directEndorsement = $result->where('endorsable_id', $this->position->id)->first();
-        $relatedEndorsement = $result->where('endorsable_id', $relatedPosition->id)->first();
-
-        $this->assertEquals('Training Place Position', $directEndorsement->endorsement_category);
-        $this->assertEquals('Related Position by Rating', $relatedEndorsement->endorsement_category);
-    }
-
-    public function test_get_all_solo_endorsements_orders_direct_position_first()
-    {
-        // Create related position endorsement first
-        $relatedPosition = Position::factory()->create([
-            'callsign' => 'EGLL_TWR',
-        ]);
-
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $relatedPosition->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(15), // Created earlier
-        ]);
-
-        // Create direct position endorsement later
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(5), // Created later
-        ]);
-
-        $result = EndorsementService::getAllSoloEndorsementsIncludingRelatedPositionsForTrainingPlace($this->trainingPlace)->get();
-
-        // First result should be the direct position (Training Place Position)
-        $this->assertEquals('Training Place Position', $result->first()->endorsement_category);
-        $this->assertEquals($this->position->id, $result->first()->endorsable_id);
-
-        // Second result should be the related position
-        $this->assertEquals('Related Position by Rating', $result->last()->endorsement_category);
-        $this->assertEquals($relatedPosition->id, $result->last()->endorsable_id);
-    }
-
-    public function test_get_solo_endorsements_only_returns_endorsements_for_correct_student()
-    {
-        // Create endorsement for the correct student
-        $validEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        // Create endorsement for a different student
-        $otherStudent = Account::factory()->create();
-        Endorsement::factory()->create([
-            'account_id' => $otherStudent->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10),
-        ]);
-
-        $result = EndorsementService::getSoloEndorsementsForTrainingPlace($this->trainingPlace)->get();
+        $result = EndorsementService::getSoloEndorsementsForTrainingPlace($trainingPlace)->get();
 
         $this->assertCount(1, $result);
         $this->assertEquals($validEndorsement->id, $result->first()->id);
         $this->assertEquals($this->student->id, $result->first()->account_id);
     }
 
-    public function test_get_all_solo_endorsements_returns_empty_when_no_matching_endorsements()
+    public function test_get_all_solo_endorsements_includes_related_positions_with_categories_and_ordering()
     {
-        // Don't create any endorsements
+        $trainingPlace = $this->createTrainingPlace();
 
-        $result = EndorsementService::getAllSoloEndorsementsIncludingRelatedPositionsForTrainingPlace($this->trainingPlace)->get();
+        $this->assertCount(0, EndorsementService::getAllSoloEndorsementsIncludingRelatedPositionsForTrainingPlace($trainingPlace)->get());
 
-        $this->assertCount(0, $result);
-    }
+        // Direct position endorsements, before and after the training place started (both included)
+        $oldDirect = $this->endorse($this->position, ['created_at' => now()->subDays(60)]);
+        $newDirect = $this->endorse($this->position, ['created_at' => now()->subDays(5)]);
 
-    public function test_get_all_solo_endorsements_includes_endorsements_before_training_place_start_date()
-    {
-        // Create endorsement BEFORE training place started (should be included)
-        $oldEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(60), // Before training place created (created at -30 days)
-        ]);
+        // Related positions by suffix, created earlier than the direct endorsements (included)
+        $relatedPosition1 = Position::factory()->create(['callsign' => 'EGLL_TWR']);
+        $relatedPosition2 = Position::factory()->create(['callsign' => 'EGKK_TWR']);
+        $oldRelated = $this->endorse($relatedPosition1, ['created_at' => now()->subDays(90)]);
+        $related = $this->endorse($relatedPosition2, ['created_at' => now()->subDays(15)]);
 
-        // Create endorsement AFTER training place started (should also be included)
-        $newEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(10), // After training place created
-        ]);
+        // Different suffix (should not be included)
+        $this->endorse(Position::factory()->create(['callsign' => 'EGBB_APP']));
 
-        // Create related position endorsement before training place
-        $relatedPosition = Position::factory()->create([
-            'callsign' => 'EGLL_TWR',
-        ]);
+        $result = EndorsementService::getAllSoloEndorsementsIncludingRelatedPositionsForTrainingPlace($trainingPlace)->get();
 
-        $oldRelatedEndorsement = Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $relatedPosition->id,
-            'expires_at' => now()->addDays(30),
-            'created_at' => now()->subDays(90), // Long before training place created
-        ]);
-
-        $result = EndorsementService::getAllSoloEndorsementsIncludingRelatedPositionsForTrainingPlace($this->trainingPlace)->get();
-
-        // All three endorsements should be included regardless of creation date
-        $this->assertCount(3, $result);
+        $this->assertCount(4, $result);
         $endorsementIds = $result->pluck('id')->toArray();
-        $this->assertContains($oldEndorsement->id, $endorsementIds);
-        $this->assertContains($newEndorsement->id, $endorsementIds);
-        $this->assertContains($oldRelatedEndorsement->id, $endorsementIds);
+        $this->assertContains($oldDirect->id, $endorsementIds);
+        $this->assertContains($newDirect->id, $endorsementIds);
+        $this->assertContains($oldRelated->id, $endorsementIds);
+        $this->assertContains($related->id, $endorsementIds);
+
+        $this->assertTrue($result->first()->offsetExists('endorsement_category'));
+
+        // Direct position endorsements are ordered first
+        $this->assertEquals('Training Place Position', $result->first()->endorsement_category);
+        $this->assertEquals($this->position->id, $result->first()->endorsable_id);
+        $this->assertEquals('Training Place Position', $result->where('id', $newDirect->id)->first()->endorsement_category);
+        $this->assertEquals('Related Position by Rating', $result->where('endorsable_id', $relatedPosition1->id)->first()->endorsement_category);
+        $this->assertEquals('Related Position by Rating', $result->last()->endorsement_category);
+        $this->assertContains($result->last()->endorsable_id, [$relatedPosition1->id, $relatedPosition2->id]);
     }
 
     public function test_create_temporary_solo_endorsement_cannot_exceed_cumulative_limit()
@@ -381,131 +159,33 @@ class EndorsementServiceTest extends TestCase
         $this->assertTrue($endorsement->expires_at->isSameDay(now()->addDays(200)));
     }
 
-    public function test_has_active_solo_endorsement_returns_true_when_active_endorsement_exists()
+    public function test_has_active_solo_endorsement_only_counts_unexpired_temporary_endorsements_for_the_position_and_account()
     {
-        // Create an active endorsement
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-        ]);
+        // No endorsements
+        $this->assertFalse(EndorsementService::hasActiveSoloEndorsement($this->position, $this->student));
 
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
+        // Active endorsement for a different account
+        $this->endorse($this->position, [], Account::factory()->create());
+        $this->assertFalse(EndorsementService::hasActiveSoloEndorsement($this->position, $this->student));
 
-        $this->assertTrue($result);
-    }
+        // Active endorsement for a different position
+        $this->endorse(Position::factory()->create(['callsign' => 'EGLL_APP']));
+        $this->assertFalse(EndorsementService::hasActiveSoloEndorsement($this->position, $this->student));
 
-    public function test_has_active_solo_endorsement_returns_false_when_no_endorsement_exists()
-    {
-        // Don't create any endorsements
+        // Permanent endorsement (no expiry date)
+        $this->endorse($this->position, ['expires_at' => null]);
+        $this->assertFalse(EndorsementService::hasActiveSoloEndorsement($this->position, $this->student));
 
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
+        // Expired endorsement
+        $this->endorse($this->position, ['expires_at' => now()->subDays(1)]);
+        $this->assertFalse(EndorsementService::hasActiveSoloEndorsement($this->position, $this->student));
 
-        $this->assertFalse($result);
-    }
+        // An endorsement expiring at the end of today is active, even alongside an expired one
+        $this->endorse($this->position, ['expires_at' => now()->endOfDay()]);
+        $this->assertTrue(EndorsementService::hasActiveSoloEndorsement($this->position, $this->student));
 
-    public function test_has_active_solo_endorsement_returns_false_when_endorsement_has_expired()
-    {
-        // Create an expired endorsement
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->subDays(1), // Expired yesterday
-        ]);
-
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
-
-        $this->assertFalse($result);
-    }
-
-    public function test_has_active_solo_endorsement_returns_false_for_different_position()
-    {
-        // Create endorsement for a different position
-        $differentPosition = Position::factory()->create([
-            'callsign' => 'EGLL_APP',
-        ]);
-
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $differentPosition->id,
-            'expires_at' => now()->addDays(30),
-        ]);
-
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
-
-        $this->assertFalse($result);
-    }
-
-    public function test_has_active_solo_endorsement_returns_false_for_different_account()
-    {
-        // Create endorsement for a different account
-        $differentAccount = Account::factory()->create();
-
-        Endorsement::factory()->create([
-            'account_id' => $differentAccount->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-        ]);
-
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
-
-        $this->assertFalse($result);
-    }
-
-    public function test_has_active_solo_endorsement_returns_false_for_permanent_endorsement()
-    {
-        // Create a permanent endorsement (no expiry date)
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => null, // Permanent endorsement
-        ]);
-
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
-
-        $this->assertFalse($result);
-    }
-
-    public function test_has_active_solo_endorsement_returns_true_when_endorsement_expires_today()
-    {
-        // Create an endorsement that expires at the end of today
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->endOfDay(),
-        ]);
-
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
-
-        $this->assertTrue($result);
-    }
-
-    public function test_has_active_solo_endorsement_returns_true_when_multiple_endorsements_and_one_is_active()
-    {
-        // Create an expired endorsement
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->subDays(10),
-        ]);
-
-        // Create an active endorsement
-        Endorsement::factory()->create([
-            'account_id' => $this->student->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => $this->position->id,
-            'expires_at' => now()->addDays(30),
-        ]);
-
-        $result = EndorsementService::hasActiveSoloEndorsement($this->position, $this->student);
-
-        $this->assertTrue($result);
+        // A further active endorsement keeps it active
+        $this->endorse($this->position, ['expires_at' => now()->addDays(30)]);
+        $this->assertTrue(EndorsementService::hasActiveSoloEndorsement($this->position, $this->student));
     }
 }

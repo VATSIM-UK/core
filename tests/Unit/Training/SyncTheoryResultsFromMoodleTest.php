@@ -13,6 +13,12 @@ class SyncTheoryResultsFromMoodleTest extends TestCase
     {
         Queue::fake();
 
+        config(['services.moodle.theory_exams' => ['S1' => null, 'S2' => null, 'S3' => null, 'C1' => null]]);
+
+        (new SyncTheoryResultsFromMoodle)->handle();
+
+        Queue::assertNothingPushed();
+
         config(['services.moodle.theory_exams' => [
             'S1' => 101,
             'S2' => null,
@@ -25,17 +31,6 @@ class SyncTheoryResultsFromMoodleTest extends TestCase
         Queue::assertPushed(SyncTheoryExamFromMoodle::class, 2);
         Queue::assertPushed(SyncTheoryExamFromMoodle::class, fn (SyncTheoryExamFromMoodle $job) => $this->jobHas($job, 'S1', 101));
         Queue::assertPushed(SyncTheoryExamFromMoodle::class, fn (SyncTheoryExamFromMoodle $job) => $this->jobHas($job, 'S3', 303));
-    }
-
-    public function test_dispatches_nothing_when_every_level_is_null(): void
-    {
-        Queue::fake();
-
-        config(['services.moodle.theory_exams' => ['S1' => null, 'S2' => null, 'S3' => null, 'C1' => null]]);
-
-        (new SyncTheoryResultsFromMoodle)->handle();
-
-        Queue::assertNothingPushed();
     }
 
     private function jobHas(SyncTheoryExamFromMoodle $job, string $exam, int $quizId): bool

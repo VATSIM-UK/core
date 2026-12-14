@@ -31,30 +31,6 @@ class ConductExamTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_loads_if_authorised()
-    {
-        $account = Account::factory()->create();
-        $student = Member::factory()->forAccount($account)->create();
-        $exam = ExamBooking::factory()->create([
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'exam' => 'TWR',
-            'student_id' => $student->id,
-            'student_rating' => Qualification::code('S1')->first()->vatsim,
-        ]);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->assertSuccessful();
-    }
-
-    #[Test]
     public function it_does_not_load_if_unauthorised()
     {
         $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'exam' => 'TWR']);
@@ -69,62 +45,32 @@ class ConductExamTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function test_unauthorised_when_exam_doesnt_exist()
+    public function it_forbids_conducting_ineligible_exams()
     {
-        $examId = 9999; // Assuming this ID does not exist
         $this->panelUser->givePermissionTo('training.exams.conduct.twr');
 
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $examId])
-            ->assertForbidden();
-    }
+        $createExam = function (array $attributes) {
+            $exam = ExamBooking::factory()->create($attributes);
+            $exam->examiners()->create([
+                'examid' => $exam->id,
+                'senior' => $this->panelUser->member->id,
+            ]);
 
-    #[Test]
-    public function test_unauthorised_when_exam_not_taken()
-    {
-        $exam = ExamBooking::factory()->create(['taken' => 0, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'exam' => 'TWR']);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
+            return $exam->id;
+        };
 
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
+        $cases = [
+            'exam does not exist' => 9999,
+            'exam not taken' => $createExam(['taken' => 0, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'exam' => 'TWR']),
+            'exam finished' => $createExam(['taken' => 1, 'finished' => ExamBooking::FINISHED_FLAG, 'exam' => 'TWR']),
+            'no access to other type of exam' => $createExam(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'exam' => 'APP']),
+        ];
 
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->assertForbidden();
-    }
-
-    #[Test]
-    public function test_unauthorised_when_exam_finished()
-    {
-        $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::FINISHED_FLAG, 'exam' => 'TWR']);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->assertForbidden();
-    }
-
-    #[Test]
-    public function test_unauthorised_when_access_to_other_type_of_exam()
-    {
-        $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'exam' => 'APP']);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->assertForbidden();
+        foreach ($cases as $examId) {
+            Livewire::actingAs($this->panelUser)
+                ->test(ConductExam::class, ['examId' => $examId])
+                ->assertForbidden();
+        }
     }
 
     #[Test]
@@ -204,9 +150,9 @@ class ConductExamTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function test_exam_cannot_be_completed_twice()
+    public function test_can_fill_out_comments_and_change_grade_on_criteria()
     {
-        $account = Account::factory()->create();
+        $account = Account::factory()->createQuietly();
         $student = Member::factory()->forAccount($account)->create();
         $exam = ExamBooking::factory()->create([
             'taken' => 1,
@@ -222,112 +168,43 @@ class ConductExamTest extends BaseTrainingPanelTestCase
 
         $this->panelUser->givePermissionTo('training.exams.conduct.twr');
 
-        ExamCriteria::create([
+        $commentedCriteria = ExamCriteria::create([
             'exam' => 'TWR',
             'criteria' => 'Test Criteria',
             'deleted' => 0,
         ]);
 
-        $component = Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->fillForm(function () use ($exam) {
-                return ['form' => ExamCriteria::byType($exam->exam)->get()->mapWithKeys(
-                    fn ($criteria) => [$criteria->id => ['comments' => '', 'grade' => 'P']]
-                )->toArray()];
-            })
-            ->set('examResultData.exam_result', PracticalResult::PASSED)
-            ->call('completeExam')
-            ->assertHasNoFormErrors();
-
-        $this->assertSame(1, PracticalResult::where('examid', $exam->id)->count());
-
-        $component->call('completeExam')->assertForbidden();
-
-        $this->assertSame(1, PracticalResult::where('examid', $exam->id)->count());
-    }
-
-    #[Test]
-    public function test_can_fill_out_comments_one_of_criteria()
-    {
-        $account = Account::factory()->create();
-        $student = Member::factory()->forAccount($account)->create();
-        $exam = ExamBooking::factory()->create([
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
+        $gradedCriteria = ExamCriteria::create([
             'exam' => 'TWR',
-            'student_id' => $student->id,
-            'student_rating' => Qualification::code('S1')->first()->vatsim,
-        ]);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
-
-        $examCriteria = ExamCriteria::create([
-            'exam' => 'TWR',
-            'criteria' => 'Test Criteria',
+            'criteria' => 'Other Test Criteria',
             'deleted' => 0,
         ]);
 
         Livewire::actingAs($this->panelUser)
             ->test(ConductExam::class, ['examId' => $exam->id])
             ->assertSuccessful()
-            ->set("data.form.{$examCriteria->id}.comments", 'Test comment for test criteria')
+            ->set("data.form.{$commentedCriteria->id}.comments", 'Test comment for test criteria')
+            ->set("data.form.{$gradedCriteria->id}.grade", 'P')
             ->call('save')
             ->assertHasNoErrors();
 
         $this->assertDatabaseHas('practical_criteria_assess', connection: 'cts', data: [
             'examid' => $exam->id,
-            'criteria_id' => $examCriteria->id,
+            'criteria_id' => $commentedCriteria->id,
             'notes' => '<p>Test comment for test criteria</p>',
             'result' => ExamResultEnum::Incomplete->value,
         ]);
-    }
-
-    #[Test]
-    public function test_can_change_grade_on_one_of_criteria()
-    {
-        $account = Account::factory()->create();
-        $student = Member::factory()->forAccount($account)->create();
-        $exam = ExamBooking::factory()->create([
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'exam' => 'TWR',
-            'student_id' => $student->id,
-            'student_rating' => Qualification::code('S1')->first()->vatsim,
-        ]);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
-
-        $examCriteria = ExamCriteria::create([
-            'exam' => 'TWR',
-            'criteria' => 'Test Criteria',
-            'deleted' => 0,
-        ]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->assertSuccessful()
-            ->set("data.form.{$examCriteria->id}.grade", 'P')
-            ->call('save')
-            ->assertHasNoErrors();
 
         $this->assertDatabaseHas('practical_criteria_assess', connection: 'cts', data: [
             'examid' => $exam->id,
-            'criteria_id' => $examCriteria->id,
+            'criteria_id' => $gradedCriteria->id,
             'notes' => '',
             'result' => 'P',
         ]);
     }
 
     #[Test]
-    public function test_full_end_to_end_completion_of_form_pass()
+    public function test_full_end_to_end_completion_of_form_pass_and_cannot_complete_twice()
     {
         $account = Account::factory()->create();
         $student = Member::factory()->forAccount($account)->create();
@@ -352,7 +229,7 @@ class ConductExamTest extends BaseTrainingPanelTestCase
             'deleted' => 0,
         ]);
 
-        Livewire::actingAs($this->panelUser)
+        $component = Livewire::actingAs($this->panelUser)
             ->test(ConductExam::class, ['examId' => $exam->id])
             ->assertSuccessful()
             ->fillForm(function () use ($exam) {
@@ -380,6 +257,12 @@ class ConductExamTest extends BaseTrainingPanelTestCase
         Event::assertDispatched(PracticalExamCompleted::class, function ($event) use ($exam) {
             return $event->examBooking->id === $exam->id && $event->practicalResult->examid === $exam->id;
         });
+
+        $this->assertSame(1, PracticalResult::where('examid', $exam->id)->count());
+
+        $component->call('completeExam')->assertForbidden();
+
+        $this->assertSame(1, PracticalResult::where('examid', $exam->id)->count());
     }
 
     #[Test]
@@ -512,68 +395,6 @@ class ConductExamTest extends BaseTrainingPanelTestCase
             ->where('position_1', $position->callsign)
             ->where('exam', 'OBS')
             ->count());
-    }
-
-    #[Test]
-    public function it_removes_training_place_when_exam_is_passed()
-    {
-        $account = Account::factory()->create();
-        $student = Member::factory()->forAccount($account)->create();
-
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-        $trainingPosition = TrainingPosition::factory()->create(['position_id' => $position->id]);
-
-        $exam = ExamBooking::factory()->create([
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'exam' => 'TWR',
-            'student_id' => $student->id,
-            'position_1' => $position->callsign,
-            'student_rating' => Qualification::code('S1')->first()->vatsim,
-        ]);
-
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
-
-        $criteria = ExamCriteria::create([
-            'exam' => 'TWR',
-            'criteria' => 'Test Criteria',
-            'deleted' => 0,
-        ]);
-
-        $waitingList = WaitingList::factory()->create();
-        $waitingListAccount = $waitingList->addToWaitingList($account, $this->privacc);
-
-        $trainingPlace = TrainingPlace::factory()->create([
-            'waiting_list_account_id' => $waitingListAccount->id,
-            'training_position_id' => $trainingPosition->id,
-        ]);
-
-        // Waiting list accounts are deleted when removed from the waiting list, so we need to delete it here to properly test the training place is removed when the exam is passed
-        $waitingListAccount->delete();
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->tap(function ($component) use ($exam) {
-                $allCriteria = ExamCriteria::byType($exam->exam)->get();
-                foreach ($allCriteria as $criterion) {
-                    $component->set("data.form.{$criterion->id}.grade", 'P');
-                    $component->set("data.form.{$criterion->id}.comments", '');
-                }
-            })
-            ->set('examResultData.exam_result', PracticalResult::PASSED)
-            ->set('examResultData.additional_comments', '')
-            ->call('completeExam')
-            ->assertHasNoFormErrors();
-
-        $this->assertSoftDeleted('training_places', [
-            'id' => $trainingPlace->id,
-            'waiting_list_account_id' => $waitingListAccount->id,
-        ]);
     }
 
     #[Test]

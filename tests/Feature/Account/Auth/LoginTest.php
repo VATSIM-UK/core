@@ -18,23 +18,18 @@ class LoginTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->account = Account::factory()->create();
+        $this->account = Account::factory()->createQuietly();
     }
 
     public function test_it_directs_to_vatsim_sso()
     {
-        config()->set('vatsim-connect.base', 'https://my-oauth-url.com');
-        config()->set('vatsim-connect.id', 12345);
-        config()->set('vatsim-connect.scopes', explode(',', 'my-first,my-second,my-third'));
-
         $this->assertGuest();
 
-        $this->get(route('login'))
-            ->assertRedirect();
         $this->post(route('login'))
             ->assertRedirect();
 
         $redirectUrl = $this->get(route('login'))
+            ->assertRedirect()
             ->headers->get('location');
 
         $this->assertStringContainsString(config('services.vatsim-net.connect.base'), $redirectUrl);
@@ -45,25 +40,20 @@ class LoginTest extends TestCase
         $this->assertStringContainsString('client_id='.config('services.vatsim-net.connect.id'), $redirectUrl);
     }
 
-    public function test_it_rejects_an_empty_state_when_no_state_is_stored_in_the_session()
+    public function test_it_rejects_an_invalid_oauth_state()
     {
         $this->mock(VATSIMOAuthProvider::class, function ($mock) {
             $mock->shouldReceive('getAccessToken')->never();
         });
 
+        // Empty state with no state stored in the session.
         $this->get(route('login').'?code=attacker-code&state=')
             ->assertRedirect(route('landing'))
             ->assertSessionHas('error');
 
         $this->assertGuest();
-    }
 
-    public function test_it_rejects_a_state_that_does_not_match_the_session()
-    {
-        $this->mock(VATSIMOAuthProvider::class, function ($mock) {
-            $mock->shouldReceive('getAccessToken')->never();
-        });
-
+        // State that does not match the session.
         $this->withSession(['vatsimauthstate' => 'expected-state'])
             ->get(route('login').'?code=attacker-code&state=wrong-state')
             ->assertRedirect(route('landing'))
@@ -141,23 +131,17 @@ class LoginTest extends TestCase
         $this->assertGuest('web');
     }
 
-    public function test_it_logs_a_user_out()
-    {
-        $this->actingAs($this->account);
-        $this->assertAuthenticatedAs($this->account);
-
-        $this->post(route('logout'))
-            ->assertRedirect(route('site.home'));
-        $this->assertGuest();
-    }
-
     public function test_it_invalidates_the_session_on_logout()
     {
         $this->actingAs($this->account);
 
         $sessionId = session()->getId();
         $csrfToken = session()->token();
-        session(['session-marker' => 'value']);
+        session([
+            'session-marker' => 'value',
+            'login.id' => $this->account->id,
+            'login.remember' => false,
+        ]);
 
         $this->post(route('logout'))
             ->assertRedirect(route('site.home'));
@@ -166,6 +150,7 @@ class LoginTest extends TestCase
         $this->assertNotSame($sessionId, session()->getId());
         $this->assertNotSame($csrfToken, session()->token());
         $this->assertNull(session('session-marker'));
+        $this->assertNull(session('login.id'));
     }
 
     public function test_it_logs_a_user_out_of_the_vatsim_sso_guard()

@@ -12,7 +12,6 @@ use App\Models\Mship\Account;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Services\Training\MentorPermissionService;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -20,21 +19,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MentoringHistoryTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
-    #[Test]
-    public function it_loads_when_user_has_at_least_one_mentoring_position(): void
-    {
-        $category = MentorPermissionService::atcCategories()[0];
-        $trainingPosition = $this->createTrainingPosition($category, 'EGLL_GND');
-
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $trainingPosition, $this->panelUser, $category);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(MentoringHistory::class)
-            ->assertSuccessful();
-    }
-
     #[Test]
     public function it_is_forbidden_when_user_has_no_mentoring_positions_and_no_mentor_sessions(): void
     {
@@ -44,7 +28,7 @@ class MentoringHistoryTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_defaults_to_the_first_visible_category_when_category_is_empty(): void
+    public function it_defaults_to_the_first_visible_category_when_category_is_empty_or_invalid(): void
     {
         $category = MentorPermissionService::atcCategories()[0];
         $trainingPosition = $this->createTrainingPosition($category, 'EGLL_GND');
@@ -53,16 +37,12 @@ class MentoringHistoryTest extends BaseTrainingPanelTestCase
 
         Livewire::actingAs($this->panelUser)
             ->test(MentoringHistory::class)
-            ->assertSet('category', $category);
-    }
+            ->assertSuccessful()
+            ->assertSet('category', $category)
+            ->assertSee('No mentoring sessions found in this training group');
 
-    #[Test]
-    public function it_defaults_to_the_first_visible_category_when_category_is_invalid(): void
-    {
-        $category = MentorPermissionService::atcCategories()[0];
-        $trainingPosition = $this->createTrainingPosition($category, 'EGLL_GND');
-
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $trainingPosition, $this->panelUser, $category);
+        // Forget the remembered category so the fallback is resolved from scratch.
+        session()->forget('training.mentoring.last_category');
 
         Livewire::actingAs($this->panelUser)
             ->test(MentoringHistory::class, ['category' => 'Not A Real Category'])
@@ -70,7 +50,7 @@ class MentoringHistoryTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_defaults_to_all_when_category_is_empty_and_multiple_groups_are_visible(): void
+    public function it_defaults_to_all_when_category_is_empty_or_invalid_and_multiple_groups_are_visible(): void
     {
         $categoryOne = MentorPermissionService::atcCategories()[0];
         $categoryTwo = MentorPermissionService::atcCategories()[1];
@@ -84,19 +64,9 @@ class MentoringHistoryTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->panelUser)
             ->test(MentoringHistory::class)
             ->assertSet('category', MentorPermissionService::ALL_CATEGORIES);
-    }
 
-    #[Test]
-    public function it_defaults_to_all_when_category_is_invalid_and_multiple_groups_are_visible(): void
-    {
-        $categoryOne = MentorPermissionService::atcCategories()[0];
-        $categoryTwo = MentorPermissionService::atcCategories()[1];
-
-        $positionOne = $this->createTrainingPosition($categoryOne, 'EGLL_GND');
-        $positionTwo = $this->createTrainingPosition($categoryTwo, 'EGKK_TWR');
-
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $positionOne, $this->panelUser, $categoryOne);
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $positionTwo, $this->panelUser, $categoryTwo);
+        // Forget the remembered category so the fallback is resolved from scratch.
+        session()->forget('training.mentoring.last_category');
 
         Livewire::actingAs($this->panelUser)
             ->test(MentoringHistory::class, ['category' => 'Not A Real Category'])
@@ -104,7 +74,7 @@ class MentoringHistoryTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_shows_sessions_from_all_visible_categories_when_all_is_selected(): void
+    public function it_shows_sessions_for_all_visible_categories_or_the_selected_category_only(): void
     {
         $categoryOne = MentorPermissionService::atcCategories()[0];
         $categoryTwo = MentorPermissionService::atcCategories()[1];
@@ -117,61 +87,32 @@ class MentoringHistoryTest extends BaseTrainingPanelTestCase
         app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $positionOne, $this->panelUser, $categoryOne);
         app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $positionTwo, $this->panelUser, $categoryTwo);
 
-        $student = Account::factory()->create();
+        $student = Account::factory()->createQuietly();
         $studentCtsMember = $this->getOrCreateCtsMember($student);
 
         $this->createTrainingPlaceFor($student, $positionOne);
         $this->createTrainingPlaceFor($student, $positionTwo);
 
-        $sessionInCategoryOne = $this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGKK_GND');
-        $sessionInCategoryTwo = $this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGKK_TWR');
+        $otherMentor = Account::factory()->createQuietly();
+        $otherMentorCtsMember = $this->getOrCreateCtsMember($otherMentor);
 
-        $sessionOne = Session::on('cts')->find($sessionInCategoryOne);
-        $sessionTwo = Session::on('cts')->find($sessionInCategoryTwo);
+        $sessionOne = Session::on('cts')->find($this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGKK_GND'));
+        $sessionTwo = Session::on('cts')->find($this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGKK_TWR'));
+        $otherMentorSessionTwo = Session::on('cts')->find($this->insertSession($otherMentorCtsMember->id, $studentCtsMember->id, 'EGKK_TWR'));
 
         Livewire::actingAs($this->panelUser)
             ->test(MentoringHistory::class, ['category' => MentorPermissionService::ALL_CATEGORIES])
             ->assertSet('category', MentorPermissionService::ALL_CATEGORIES)
             ->assertCanSeeTableRecords([$sessionOne, $sessionTwo]);
-    }
-
-    #[Test]
-    public function it_shows_sessions_for_the_selected_atc_category_only(): void
-    {
-        $categoryOne = MentorPermissionService::atcCategories()[0];
-        $categoryTwo = MentorPermissionService::atcCategories()[1];
-
-        $positionOne = $this->createTrainingPosition($categoryOne, 'EGKK_GND');
-        $positionTwo = $this->createTrainingPosition($categoryTwo, 'EGKK_TWR');
-
-        $mentorCtsMember = $this->getOrCreateCtsMember($this->panelUser);
-
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $positionOne, $this->panelUser, $categoryOne);
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $positionTwo, $this->panelUser, $categoryTwo);
-
-        $student = Account::factory()->create();
-        $studentCtsMember = $this->getOrCreateCtsMember($student);
-
-        $this->createTrainingPlaceFor($student, $positionOne);
-        $this->createTrainingPlaceFor($student, $positionTwo);
-
-        $otherMentor = Account::factory()->create();
-        $otherMentorCtsMember = $this->getOrCreateCtsMember($otherMentor);
-
-        $sessionInCategory = $this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGKK_GND');
-        $sessionOutOfCategory = $this->insertSession($otherMentorCtsMember->id, $studentCtsMember->id, 'EGKK_TWR');
-
-        $sessionInRecord = Session::on('cts')->find($sessionInCategory);
-        $sessionOutRecord = Session::on('cts')->find($sessionOutOfCategory);
 
         Livewire::actingAs($this->panelUser)
             ->test(MentoringHistory::class, ['category' => $categoryOne])
-            ->assertCanSeeTableRecords([$sessionInRecord])
-            ->assertCanNotSeeTableRecords([$sessionOutRecord]);
+            ->assertCanSeeTableRecords([$sessionOne])
+            ->assertCanNotSeeTableRecords([$sessionTwo, $otherMentorSessionTwo]);
     }
 
     #[Test]
-    public function it_shows_view_action_only_for_filed_sessions(): void
+    public function it_shows_view_action_only_for_filed_sessions_and_the_correct_status_badges(): void
     {
         $category = MentorPermissionService::atcCategories()[0];
         $trainingPosition = $this->createTrainingPosition($category, 'EGNM_GND');
@@ -179,78 +120,21 @@ class MentoringHistoryTest extends BaseTrainingPanelTestCase
         $mentorCtsMember = $this->getOrCreateCtsMember($this->panelUser);
         app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $trainingPosition, $this->panelUser, $category);
 
-        $student = Account::factory()->create();
+        $student = Account::factory()->createQuietly();
         $studentCtsMember = $this->getOrCreateCtsMember($student);
 
         $this->createTrainingPlaceFor($student, $trainingPosition);
 
-        $filedId = $this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGNM_GND', filed: now()->toDateTimeString());
-        $unfiledId = $this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGNM_GND', filed: null);
-
-        $filedSession = Session::on('cts')->find($filedId);
-        $unfiledSession = Session::on('cts')->find($unfiledId);
+        $filedSession = Session::on('cts')->find($this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGNM_GND', filed: now()->toDateTimeString()));
+        $unfiledSession = Session::on('cts')->find($this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGNM_GND', filed: null));
+        $noShowSession = Session::on('cts')->find($this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGNM_GND', noShow: 1, filed: null));
 
         Livewire::actingAs($this->panelUser)
             ->test(MentoringHistory::class, ['category' => $category])
             ->assertTableActionVisible('view', $filedSession)
-            ->assertTableActionHidden('view', $unfiledSession);
-    }
-
-    #[Test]
-    public function it_displays_the_correct_status_badge_for_completed_sessions(): void
-    {
-        $category = MentorPermissionService::atcCategories()[0];
-        $trainingPosition = $this->createTrainingPosition($category, 'EGNT_GND');
-
-        $mentorCtsMember = $this->getOrCreateCtsMember($this->panelUser);
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $trainingPosition, $this->panelUser, $category);
-
-        $student = Account::factory()->create();
-        $studentCtsMember = $this->getOrCreateCtsMember($student);
-
-        $this->createTrainingPlaceFor($student, $trainingPosition);
-
-        $sessionId = $this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGNT_GND', filed: now()->toDateTimeString());
-        $session = Session::on('cts')->find($sessionId);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(MentoringHistory::class, ['category' => $category])
-            ->assertTableColumnStateSet('status', 'Completed', record: $session);
-    }
-
-    #[Test]
-    public function it_displays_the_correct_status_badge_for_no_show_sessions(): void
-    {
-        $category = MentorPermissionService::atcCategories()[0];
-        $trainingPosition = $this->createTrainingPosition($category, 'EGNS_GND');
-
-        $mentorCtsMember = $this->getOrCreateCtsMember($this->panelUser);
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $trainingPosition, $this->panelUser, $category);
-
-        $student = Account::factory()->create();
-        $studentCtsMember = $this->getOrCreateCtsMember($student);
-
-        $this->createTrainingPlaceFor($student, $trainingPosition);
-
-        $sessionId = $this->insertSession($mentorCtsMember->id, $studentCtsMember->id, 'EGNS_GND', noShow: 1, filed: null);
-        $session = Session::on('cts')->find($sessionId);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(MentoringHistory::class, ['category' => $category])
-            ->assertTableColumnStateSet('status', 'No Show', record: $session);
-    }
-
-    #[Test]
-    public function it_displays_an_empty_state_when_no_sessions_exist_for_the_category(): void
-    {
-        $category = MentorPermissionService::atcCategories()[0];
-        $trainingPosition = $this->createTrainingPosition($category, 'EGPO_GND');
-
-        app(MentorPermissionService::class)->assignToMentorable($this->panelUser, $trainingPosition, $this->panelUser, $category);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(MentoringHistory::class, ['category' => $category])
-            ->assertSee('No mentoring sessions found in this training group');
+            ->assertTableActionHidden('view', $unfiledSession)
+            ->assertTableColumnStateSet('status', 'Completed', record: $filedSession)
+            ->assertTableColumnStateSet('status', 'No Show', record: $noShowSession);
     }
 
     #[Test]

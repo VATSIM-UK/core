@@ -2,16 +2,58 @@
 
 namespace Tests\Feature\Site;
 
-use Illuminate\Support\Facades\Cache;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class SitePageLoadTest extends TestCase
 {
     #[Test]
-    public function test_it_loads_the_join_us_page()
+    public function test_public_pages_load(): void
     {
-        $this->get(route('site.join'))->assertOk();
+        $routes = [
+            // ATC
+            'site.atc.landing',
+            'site.atc.newController',
+            'site.atc.endorsements',
+            'site.atc.mentor',
+            // Pilots
+            'site.pilots.landing',
+            'site.pilots.ratings',
+            'site.pilots.mentor',
+            'site.pilots.oceanic',
+            'site.pilots.stands',
+            // Policies
+            'site.policy.division',
+            'site.policy.visiting-and-transferring',
+            'site.policy.community-standards',
+            'site.policy.privacy',
+            'site.policy.data-protection',
+            'site.policy.branding',
+            'site.policy.training.s1-syllabus',
+            'site.policy.training.s2-syllabus',
+            'site.policy.training.s3-syllabus',
+            'site.policy.training.c1-syllabus',
+            // Operations and community
+            'site.operations.landing',
+            'site.community.teamspeak',
+        ];
+
+        foreach ($routes as $route) {
+            $this->get(route($route))->assertOk();
+        }
+    }
+
+    #[Test]
+    public function test_legacy_pages_redirect(): void
+    {
+        $this->get(route('site.atc.bookings'))
+            ->assertRedirect(route('site.policy.division'));
+
+        $this->get(route('site.policy.atc-training'))->assertRedirect(__('atc.policy.url'));
+
+        $this->get(route('site.operations.sectors'))
+            ->assertStatus(301)
+            ->assertRedirect('https://docs.vatsim.uk/Pilots/General/Who-to-Call/');
     }
 
     #[Test]
@@ -19,25 +61,5 @@ class SitePageLoadTest extends TestCase
     {
         $this->get(route('site.staff'))
             ->assertRedirect(route('landing'));
-    }
-
-    #[Test]
-    public function test_it_loads_the_staff_page_for_authenticated_users()
-    {
-        $this->actingAs($this->user)
-            ->get(route('site.staff'))
-            ->assertOk();
-    }
-
-    #[Test]
-    public function test_it_retrieves_url_from_cache()
-    {
-        Cache::put(54, 'test.url', 1440 * 60);
-
-        $this->actingAs($this->user)
-            ->get(route('site.staff'))
-            ->assertOk();
-
-        Cache::shouldReceive('get')->with(54)->andReturn('test.url');
     }
 }

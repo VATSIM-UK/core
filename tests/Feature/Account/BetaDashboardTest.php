@@ -3,15 +3,12 @@
 namespace Tests\Feature\Account;
 
 use App\Libraries\UKCP;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
 class BetaDashboardTest extends TestCase
 {
-    use DatabaseTransactions;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -30,27 +27,15 @@ class BetaDashboardTest extends TestCase
             ->assertSee($this->user->name)
             ->assertSee('Personal Details', false)
             ->assertSee('ATC rating', false)
-            ->assertSee('Pilot rating', false);
-    }
-
-    public function test_default_dashboard_shows_calendar_subscription_panel(): void
-    {
-        $this->actingAs($this->user)
-            ->get(route('mship.manage.dashboard'))
-            ->assertOk()
+            ->assertSee('Pilot rating', false)
             ->assertSee('Calendar subscription')
             ->assertSee(route('api.bookings.calendar.feed', [
                 'token' => $this->user->fresh()->calendar_feed_token,
-            ]));
-    }
-
-    public function test_default_dashboard_shows_current_atc_rating(): void
-    {
-        $this->actingAs($this->user)
-            ->get(route('mship.manage.dashboard'))
-            ->assertOk()
+            ]))
             ->assertSee($this->user->qualification_atc->code, false)
-            ->assertSee($this->user->qualification_atc->name_long, false);
+            ->assertSee($this->user->qualification_atc->name_long, false)
+            ->assertSee(route('two-factor.setup'), false)
+            ->assertSee('Enable two-factor', false);
     }
 
     public function test_deprecated_classic_dashboard_is_still_accessible(): void
@@ -59,7 +44,9 @@ class BetaDashboardTest extends TestCase
             ->get(route('mship.manage.dashboard.classic'))
             ->assertOk()
             ->assertSee($this->user->name)
-            ->assertSee('Discord Registration', false);
+            ->assertSee('Discord Registration', false)
+            ->assertSee(route('two-factor.setup'), false)
+            ->assertSee('Click to Enable', false);
     }
 
     public function test_legacy_beta_url_redirects_to_the_default_dashboard(): void

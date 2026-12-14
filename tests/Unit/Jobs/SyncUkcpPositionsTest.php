@@ -37,22 +37,30 @@ class SyncUkcpPositionsTest extends TestCase
         ];
     }
 
-    #[Test]
-    public function it_creates_new_positions_from_ukcp_data(): void
+    private function mockUkcp(Collection $positions, ?Collection $v2Positions = null): void
     {
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGBB_APP', 123.950, 'Birmingham Approach'),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
+        $this->mock(UKCP::class, function (MockInterface $mock) use ($positions, $v2Positions) {
             $mock->shouldReceive('getAllControllerPositions')
                 ->once()
-                ->andReturn($ukcpPositions);
+                ->andReturn($positions);
 
             $mock->shouldReceive('getControllerPositionsV2Dependency')
                 ->once()
-                ->andReturn(new Collection);
+                ->andReturn($v2Positions ?? new Collection);
         });
+    }
+
+    #[Test]
+    public function it_creates_new_positions_from_ukcp_data(): void
+    {
+        $this->mockUkcp(new Collection([
+            $this->buildUkcpPosition(1, 'EGBB_APP', 123.950, 'Birmingham Approach'),
+            $this->buildUkcpPosition(2, 'EGBB_DEL', 121.920),
+            $this->buildUkcpPosition(3, 'EGPH_TWR', 118.700, null),
+            $this->buildUkcpPosition(4, 'EGPH_GND', 121.750),
+            $this->buildUkcpPosition(5, 'LON_C_CTR', 127.100),
+            $this->buildUkcpPosition(6, 'EGBB_ATIS', 136.025),
+        ]));
 
         (new SyncUkcpPositions)->handle(app(UKCP::class));
 
@@ -65,58 +73,11 @@ class SyncUkcpPositionsTest extends TestCase
             'virtual' => false,
             'temporarily_endorsable' => false,
         ]);
-    }
 
-    #[Test]
-    public function it_uses_callsign_as_fallback_name_when_description_is_null(): void
-    {
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(2, 'EGPH_TWR', 118.700, null),
-        ]);
+        // Callsign is used as the name when the description is null
+        $this->assertDatabaseHas('positions', ['callsign' => 'EGPH_TWR', 'name' => 'EGPH_TWR']);
 
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $this->assertDatabaseHas('positions', [
-            'callsign' => 'EGPH_TWR',
-            'name' => 'EGPH_TWR',
-        ]);
-    }
-
-    #[Test]
-    public function it_infers_type_from_callsign_suffix(): void
-    {
-        $positions = new Collection([
-            $this->buildUkcpPosition(1, 'EGBB_APP', 123.950),
-            $this->buildUkcpPosition(2, 'EGBB_DEL', 121.920),
-            $this->buildUkcpPosition(3, 'EGPH_TWR', 118.700),
-            $this->buildUkcpPosition(4, 'EGPH_GND', 121.750),
-            $this->buildUkcpPosition(5, 'LON_C_CTR', 127.100),
-            $this->buildUkcpPosition(6, 'EGBB_ATIS', 136.025),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($positions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($positions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $this->assertDatabaseHas('positions', ['callsign' => 'EGBB_APP', 'type' => Position::TYPE_APPROACH]);
+        // Type is inferred from the callsign suffix
         $this->assertDatabaseHas('positions', ['callsign' => 'EGBB_DEL', 'type' => Position::TYPE_DELIVERY]);
         $this->assertDatabaseHas('positions', ['callsign' => 'EGPH_TWR', 'type' => Position::TYPE_TOWER]);
         $this->assertDatabaseHas('positions', ['callsign' => 'EGPH_GND', 'type' => Position::TYPE_GROUND]);
@@ -135,19 +96,18 @@ class SyncUkcpPositionsTest extends TestCase
             'type' => Position::TYPE_APPROACH,
         ]);
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(42, 'EGBB_APP', 123.980),
+        $customised = Position::factory()->create([
+            'callsign' => 'EGPH_TWR',
+            'name' => 'Custom Name',
+            'type' => Position::TYPE_TOWER,
+            'temporarily_endorsable' => true,
+            'virtual' => true,
         ]);
 
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
+        $this->mockUkcp(new Collection([
+            $this->buildUkcpPosition(42, 'EGBB_APP', 123.980),
+            $this->buildUkcpPosition(1, 'EGPH_TWR', 118.705, 'UKCP Description'),
+        ]));
 
         (new SyncUkcpPositions)->handle(app(UKCP::class));
 
@@ -160,41 +120,13 @@ class SyncUkcpPositionsTest extends TestCase
         // Core-only fields preserved (type accessor returns string label)
         $this->assertEquals('Birmingham Approach', $position->name);
         $this->assertEquals('Approach/Radar', $position->type);
-    }
 
-    #[Test]
-    public function it_does_not_update_preserved_fields_on_existing_positions(): void
-    {
-        $position = Position::factory()->create([
-            'callsign' => 'EGPH_TWR',
-            'name' => 'Custom Name',
-            'type' => Position::TYPE_TOWER,
-            'temporarily_endorsable' => true,
-            'virtual' => true,
-        ]);
+        $customised->refresh();
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGPH_TWR', 118.705, 'UKCP Description'),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $position->refresh();
-
-        $this->assertEquals('Custom Name', $position->name);
-        $this->assertEquals('Tower', $position->type);
-        $this->assertEquals(1, $position->temporarily_endorsable);
-        $this->assertTrue($position->virtual);
+        $this->assertEquals('Custom Name', $customised->name);
+        $this->assertEquals('Tower', $customised->type);
+        $this->assertEquals(1, $customised->temporarily_endorsable);
+        $this->assertTrue($customised->virtual);
     }
 
     #[Test]
@@ -246,59 +178,29 @@ class SyncUkcpPositionsTest extends TestCase
             'virtual' => false,
         ]);
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(2, 'EGPH_TWR', 118.700),
+        $coreNative = Position::factory()->create([
+            'callsign' => 'EGXX_ATIS',
+            'ukcp_position_id' => null,
         ]);
 
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
+        $this->mockUkcp(new Collection([
+            $this->buildUkcpPosition(2, 'EGPH_TWR', 118.700),
+        ]));
 
         (new SyncUkcpPositions)->handle(app(UKCP::class));
 
-        // Removed position is soft-deleted
-        $this->assertSoftDeleted($toRemove);
-
-        // Kept position is still active
-        $this->assertNotSoftDeleted($toKeep);
-    }
-
-    #[Test]
-    public function it_nulls_ukcp_position_id_on_soft_deleted_positions(): void
-    {
-        $toRemove = Position::factory()->create([
-            'callsign' => 'EGGP_APP',
-            'ukcp_position_id' => 1,
-            'virtual' => false,
-        ]);
-
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(2, 'EGPH_TWR', 118.700),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
+        // Removed position is soft-deleted and its UKCP id is nulled
         $this->assertSoftDeleted($toRemove);
         $this->assertDatabaseHas('positions', [
             'id' => $toRemove->id,
             'ukcp_position_id' => null,
         ]);
+
+        // Kept position is still active
+        $this->assertNotSoftDeleted($toKeep);
+
+        // Core-native positions (no ukcp_position_id) are never touched
+        $this->assertNotSoftDeleted($coreNative);
     }
 
     #[Test]
@@ -360,34 +262,6 @@ class SyncUkcpPositionsTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_soft_delete_core_native_positions(): void
-    {
-        $coreNative = Position::factory()->create([
-            'callsign' => 'EGXX_ATIS',
-            'ukcp_position_id' => null,
-        ]);
-
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGLL_S_TWR', 118.500),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        // Core-native positions (no ukcp_position_id) are never touched
-        $this->assertNotSoftDeleted($coreNative);
-    }
-
-    #[Test]
     public function dry_run_mode_makes_no_database_changes(): void
     {
         Position::factory()->create([
@@ -396,20 +270,21 @@ class SyncUkcpPositionsTest extends TestCase
             'ukcp_position_id' => null,
         ]);
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGBB_APP', 123.980),
-            $this->buildUkcpPosition(2, 'EGGP_APP', 119.850),
+        $topDownPosition = Position::factory()->create([
+            'callsign' => 'LON_S_CTR',
+            'ukcp_position_id' => 3,
         ]);
 
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
+        $this->mockUkcp(
+            new Collection([
+                $this->buildUkcpPosition(1, 'EGBB_APP', 123.980),
+                $this->buildUkcpPosition(2, 'EGGP_APP', 119.850),
+                $this->buildUkcpPosition(3, 'LON_S_CTR', 129.425),
+            ]),
+            new Collection([
+                $this->buildUkcpV2Position(3, 'LON_S_CTR', 129.425, ['EGLL', 'EGKK']),
+            ]),
+        );
 
         (new SyncUkcpPositions(dryRun: true))->handle(app(UKCP::class));
 
@@ -423,6 +298,9 @@ class SyncUkcpPositionsTest extends TestCase
         $this->assertDatabaseMissing('positions', [
             'callsign' => 'EGGP_APP',
         ]);
+
+        // top_down NOT updated
+        $this->assertNull($topDownPosition->refresh()->top_down);
     }
 
     #[Test]
@@ -491,256 +369,79 @@ class SyncUkcpPositionsTest extends TestCase
     }
 
     #[Test]
-    public function it_populates_top_down_from_v2_endpoint(): void
+    public function it_syncs_top_down_from_v2_endpoint(): void
     {
-        $position = Position::factory()->create([
-            'callsign' => 'LON_S_CTR',
-            'ukcp_position_id' => 1,
-        ]);
-
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'LON_S_CTR', 129.425),
-        ]);
-
-        $v2Positions = new Collection([
-            $this->buildUkcpV2Position(1, 'LON_S_CTR', 129.425, ['EGLL', 'EGKK', 'EGLF']),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions, $v2Positions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn($v2Positions);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $position->refresh();
-        $this->assertEquals(['EGLL', 'EGKK', 'EGLF'], $position->top_down);
-    }
-
-    #[Test]
-    public function it_leaves_top_down_null_for_position_not_in_v2(): void
-    {
-        $position = Position::factory()->create([
+        $notInV2 = Position::factory()->create([
             'callsign' => 'EGLL_TWR',
             'ukcp_position_id' => 1,
         ]);
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGLL_TWR', 118.500),
+        $emptyTopDown = Position::factory()->create([
+            'callsign' => 'EGKK_TWR',
+            'ukcp_position_id' => 2,
         ]);
 
-        $v2Positions = new Collection([]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions, $v2Positions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn($v2Positions);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $position->refresh();
-        $this->assertNull($position->top_down);
-    }
-
-    #[Test]
-    public function it_sets_top_down_to_empty_array_when_v2_returns_empty_array(): void
-    {
-        $position = Position::factory()->create([
-            'callsign' => 'EGLL_TWR',
-            'ukcp_position_id' => 1,
-        ]);
-
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGLL_TWR', 118.500),
-        ]);
-
-        $v2Positions = new Collection([
-            $this->buildUkcpV2Position(1, 'EGLL_TWR', 118.500, []),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions, $v2Positions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn($v2Positions);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $position->refresh();
-        $this->assertEquals([], $position->top_down);
-    }
-
-    #[Test]
-    public function it_updates_top_down_when_v2_data_changes(): void
-    {
-        $position = Position::factory()->create([
+        $changed = Position::factory()->create([
             'callsign' => 'LON_S_CTR',
-            'ukcp_position_id' => 1,
+            'ukcp_position_id' => 3,
             'top_down' => ['EGLL'],
         ]);
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'LON_S_CTR', 129.425),
-        ]);
-
-        $v2Positions = new Collection([
-            $this->buildUkcpV2Position(1, 'LON_S_CTR', 129.425, ['EGLL', 'EGKK', 'EGLF']),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions, $v2Positions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn($v2Positions);
-        });
+        $this->mockUkcp(
+            new Collection([
+                $this->buildUkcpPosition(1, 'EGLL_TWR', 118.500),
+                $this->buildUkcpPosition(2, 'EGKK_TWR', 124.225),
+                $this->buildUkcpPosition(3, 'LON_S_CTR', 129.425),
+            ]),
+            new Collection([
+                $this->buildUkcpV2Position(2, 'EGKK_TWR', 124.225, []),
+                $this->buildUkcpV2Position(3, 'LON_S_CTR', 129.425, ['EGLL', 'EGKK', 'EGLF']),
+            ]),
+        );
 
         (new SyncUkcpPositions)->handle(app(UKCP::class));
 
-        $position->refresh();
-        $this->assertEquals(['EGLL', 'EGKK', 'EGLF'], $position->top_down);
+        $this->assertNull($notInV2->refresh()->top_down);
+        $this->assertEquals([], $emptyTopDown->refresh()->top_down);
+        $this->assertEquals(['EGLL', 'EGKK', 'EGLF'], $changed->refresh()->top_down);
     }
 
     #[Test]
-    public function dry_run_mode_does_not_update_top_down(): void
+    public function it_restores_soft_deleted_positions_when_ukcp_re_adds_them(): void
     {
-        $position = Position::factory()->create([
-            'callsign' => 'LON_S_CTR',
-            'ukcp_position_id' => 1,
-        ]);
-
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'LON_S_CTR', 129.425),
-        ]);
-
-        $v2Positions = new Collection([
-            $this->buildUkcpV2Position(1, 'LON_S_CTR', 129.425, ['EGLL', 'EGKK']),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions, $v2Positions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn($v2Positions);
-        });
-
-        (new SyncUkcpPositions(dryRun: true))->handle(app(UKCP::class));
-
-        $position->refresh();
-        $this->assertNull($position->top_down);
-    }
-
-    #[Test]
-    public function it_handles_v2_endpoint_returning_empty_collection(): void
-    {
-        $position = Position::factory()->create([
-            'callsign' => 'EGLL_TWR',
-            'ukcp_position_id' => 1,
-        ]);
-
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGLL_TWR', 118.500),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $position->refresh();
-        $this->assertNull($position->top_down);
-    }
-
-    #[Test]
-    public function it_restores_soft_deleted_position_when_ukcp_re_adds_same_callsign(): void
-    {
-        $position = Position::factory()->create([
+        // Re-added with the same callsign but a new id
+        $sameCallsign = Position::factory()->create([
             'callsign' => 'EGKK_TWR',
             'ukcp_position_id' => 1,
         ]);
-        $position->delete();
-        $position->update(['ukcp_position_id' => null]);
+        $sameCallsign->delete();
+        $sameCallsign->update(['ukcp_position_id' => null]);
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(2, 'EGKK_TWR', 118.975, 'Gatwick Tower'),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
-
-        (new SyncUkcpPositions)->handle(app(UKCP::class));
-
-        $position->refresh();
-
-        $this->assertNull($position->deleted_at);
-        $this->assertEquals(2, $position->ukcp_position_id);
-
-        $this->assertEquals(1, Position::where('callsign', 'EGKK_TWR')->count());
-    }
-
-    #[Test]
-    public function it_restores_soft_deleted_position_when_ukcp_re_adds_with_same_id(): void
-    {
-        $position = Position::factory()->create([
+        // Re-added with the same id
+        $sameId = Position::factory()->create([
             'callsign' => 'EGPH_TWR',
-            'ukcp_position_id' => 1,
+            'ukcp_position_id' => 3,
         ]);
-        $position->delete();
-        $position->update(['ukcp_position_id' => null]);
+        $sameId->delete();
+        $sameId->update(['ukcp_position_id' => null]);
 
-        $ukcpPositions = new Collection([
-            $this->buildUkcpPosition(1, 'EGPH_TWR', 118.700),
-        ]);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) use ($ukcpPositions) {
-            $mock->shouldReceive('getAllControllerPositions')
-                ->once()
-                ->andReturn($ukcpPositions);
-
-            $mock->shouldReceive('getControllerPositionsV2Dependency')
-                ->once()
-                ->andReturn(new Collection);
-        });
+        $this->mockUkcp(new Collection([
+            $this->buildUkcpPosition(2, 'EGKK_TWR', 118.975, 'Gatwick Tower'),
+            $this->buildUkcpPosition(3, 'EGPH_TWR', 118.700),
+        ]));
 
         (new SyncUkcpPositions)->handle(app(UKCP::class));
 
-        $position->refresh();
+        $sameCallsign->refresh();
 
-        $this->assertNull($position->deleted_at);
-        $this->assertEquals(1, $position->ukcp_position_id);
+        $this->assertNull($sameCallsign->deleted_at);
+        $this->assertEquals(2, $sameCallsign->ukcp_position_id);
+        $this->assertEquals(1, Position::where('callsign', 'EGKK_TWR')->count());
+
+        $sameId->refresh();
+
+        $this->assertNull($sameId->deleted_at);
+        $this->assertEquals(3, $sameId->ukcp_position_id);
     }
 
     #[Test]

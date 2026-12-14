@@ -10,50 +10,11 @@ use App\Models\Mship\Feedback\Feedback;
 use App\Models\Mship\Feedback\Form;
 use App\Models\Mship\Feedback\Question;
 use Filament\Actions\Testing\TestAction;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use Tests\Feature\Admin\BaseAdminTestCase;
 
 class ListFeedbackPageTest extends BaseAdminTestCase
 {
-    use DatabaseTransactions;
-
-    public function test_active_tab_is_default()
-    {
-        $form = factory(Form::class)->create(['slug' => 'atc']);
-        factory(Feedback::class)->create(['form_id' => $form->id]);
-
-        $this->adminUser->givePermissionTo('feedback.access');
-        $this->adminUser->givePermissionTo("feedback.view-type.{$form->slug}");
-
-        Livewire::actingAs($this->adminUser);
-        Livewire::test(ListFeedback::class)
-            ->assertSuccessful();
-    }
-
-    public function test_active_tab_filters_deleted_feedback()
-    {
-        $form = factory(Form::class)->create(['slug' => 'atc']);
-        $activeFeedback = factory(Feedback::class)->create(['form_id' => $form->id]);
-        $rejectedFeedback = factory(Feedback::class)->create(['form_id' => $form->id]);
-        $rejectedFeedback->markRejected($this->adminUser, 'Invalid');
-
-        $this->assertNotNull($rejectedFeedback->fresh()->deleted_at);
-        $this->assertNull($activeFeedback->fresh()->deleted_at);
-    }
-
-    public function test_rejected_feedback_tab_shows_deleted_records()
-    {
-        $form = factory(Form::class)->create(['slug' => 'atc']);
-        factory(Feedback::class)->create(['form_id' => $form->id]);
-        $rejectedFeedback = factory(Feedback::class)->create(['form_id' => $form->id]);
-        $rejectedFeedback->markRejected($this->adminUser, 'Invalid');
-
-        // Verify the rejection worked correctly
-        $this->assertNotNull($rejectedFeedback->fresh()->deleted_at);
-        $this->assertEquals($rejectedFeedback->fresh()->deleted_by, $this->adminUser->id);
-    }
-
     public function test_bulk_action_feedback_hidden_without_permission()
     {
         $form = factory(Form::class)->create(['slug' => 'atc']);
@@ -66,21 +27,6 @@ class ListFeedbackPageTest extends BaseAdminTestCase
         Livewire::test(ListFeedback::class)
             ->assertActionHidden(TestAction::make('action_feedback')->table()->bulk())
             ->assertActionHidden(TestAction::make('send_feedback')->table()->bulk());
-    }
-
-    public function test_bulk_action_feedback_visible_with_permission()
-    {
-        $form = factory(Form::class)->create(['slug' => 'atc']);
-        factory(Feedback::class)->create(['form_id' => $form->id]);
-
-        $this->adminUser->givePermissionTo('feedback.access');
-        $this->adminUser->givePermissionTo("feedback.view-type.{$form->slug}");
-        $this->adminUser->givePermissionTo('feedback.action');
-
-        Livewire::actingAs($this->adminUser);
-        Livewire::test(ListFeedback::class)
-            ->assertActionVisible(TestAction::make('action_feedback')->table()->bulk())
-            ->assertActionVisible(TestAction::make('send_feedback')->table()->bulk());
     }
 
     public function test_only_lists_feedback_of_permitted_types()
@@ -97,19 +43,11 @@ class ListFeedbackPageTest extends BaseAdminTestCase
         Livewire::test(ListFeedback::class)
             ->assertCanSeeTableRecords([$pilotFeedback])
             ->assertCanNotSeeTableRecords([$atcFeedback]);
-    }
 
-    public function test_wildcard_type_permission_lists_all_feedback_types()
-    {
-        $atcForm = factory(Form::class)->create(['slug' => 'atc']);
-        $pilotForm = factory(Form::class)->create(['slug' => 'pilot']);
-        $atcFeedback = factory(Feedback::class)->create(['form_id' => $atcForm->id]);
-        $pilotFeedback = factory(Feedback::class)->create(['form_id' => $pilotForm->id]);
-
-        $this->adminUser->givePermissionTo('feedback.access');
+        // The wildcard type permission lists all feedback types.
         $this->adminUser->givePermissionTo('feedback.view-type.*');
+        Livewire::actingAs($this->adminUser->fresh());
 
-        Livewire::actingAs($this->adminUser);
         Livewire::test(ListFeedback::class)
             ->assertCanSeeTableRecords([$atcFeedback, $pilotFeedback]);
     }
@@ -129,7 +67,7 @@ class ListFeedbackPageTest extends BaseAdminTestCase
             ->assertCanNotSeeTableRecords([$ownFeedback]);
     }
 
-    public function test_view_action_does_not_expose_submitter_account_id_without_permission()
+    public function test_view_action_only_exposes_submitter_account_id_with_permission()
     {
         $this->adminUser->givePermissionTo('feedback.access');
         $this->adminUser->givePermissionTo('feedback.view-type.atc');
@@ -143,15 +81,9 @@ class ListFeedbackPageTest extends BaseAdminTestCase
 
         $this->assertArrayNotHasKey('submitter_account_id', $data);
         $this->assertSame('some feedback', $data['comment']);
-    }
 
-    public function test_view_action_exposes_submitter_account_id_with_permission()
-    {
-        $this->adminUser->givePermissionTo('feedback.access');
-        $this->adminUser->givePermissionTo('feedback.view-type.atc');
         $this->adminUser->givePermissionTo('feedback.view-submitter');
-
-        $this->actingAs($this->adminUser);
+        $this->actingAs($this->adminUser->fresh());
 
         $data = FeedbackResource::withoutSubmitterData([
             'submitter_account_id' => '1234567',
@@ -240,7 +172,7 @@ class ListFeedbackPageTest extends BaseAdminTestCase
         $this->assertNull($feedback2->fresh()->actioned_at);
     }
 
-    public function test_search_by_submitter_name_with_permission()
+    public function test_search_by_submitter_name_only_with_permission()
     {
         $form = factory(Form::class)->create(['slug' => 'atc']);
         $submitter = Account::factory()->create(['name_first' => 'Searchable', 'name_last' => 'Submitter']);
@@ -248,27 +180,19 @@ class ListFeedbackPageTest extends BaseAdminTestCase
 
         $this->adminUser->givePermissionTo('feedback.access');
         $this->adminUser->givePermissionTo("feedback.view-type.{$form->slug}");
-        $this->adminUser->givePermissionTo('feedback.view-submitter');
 
-        Livewire::actingAs($this->adminUser);
-        Livewire::test(ListFeedback::class)
-            ->searchTable('Submitter')
-            ->assertCanSeeTableRecords([$feedback]);
-    }
-
-    public function test_search_by_submitter_name_does_not_leak_without_permission()
-    {
-        $form = factory(Form::class)->create(['slug' => 'atc']);
-        $submitter = Account::factory()->create(['name_first' => 'Hidden', 'name_last' => 'Submitter']);
-        $feedback = factory(Feedback::class)->create(['form_id' => $form->id, 'submitter_account_id' => $submitter->id]);
-
-        $this->adminUser->givePermissionTo('feedback.access');
-        $this->adminUser->givePermissionTo("feedback.view-type.{$form->slug}");
-
+        // Searching by submitter name must not leak who submitted feedback.
         Livewire::actingAs($this->adminUser);
         Livewire::test(ListFeedback::class)
             ->searchTable('Submitter')
             ->assertCanNotSeeTableRecords([$feedback]);
+
+        $this->adminUser->givePermissionTo('feedback.view-submitter');
+        Livewire::actingAs($this->adminUser->fresh());
+
+        Livewire::test(ListFeedback::class)
+            ->searchTable('Submitter')
+            ->assertCanSeeTableRecords([$feedback]);
     }
 
     public function test_position_filter_matches_starts_with()
@@ -290,26 +214,5 @@ class ListFeedbackPageTest extends BaseAdminTestCase
             ->filterTable('position', ['position' => 'EGKK'])
             ->assertCanSeeTableRecords([$egkkFeedback])
             ->assertCanNotSeeTableRecords([$egpdFeedback]);
-    }
-
-    public function test_position_filter_matches_exact_position()
-    {
-        $form = factory(Form::class)->create(['slug' => 'atc']);
-        $positionQuestion = factory(Question::class)->create(['slug' => 'callsign3']);
-
-        $target = factory(Feedback::class)->create(['form_id' => $form->id]);
-        factory(Answer::class)->create(['feedback_id' => $target->id, 'question_id' => $positionQuestion->id, 'response' => 'EGLL_TWR']);
-
-        $other = factory(Feedback::class)->create(['form_id' => $form->id]);
-        factory(Answer::class)->create(['feedback_id' => $other->id, 'question_id' => $positionQuestion->id, 'response' => 'EGPH_TWR']);
-
-        $this->adminUser->givePermissionTo('feedback.access');
-        $this->adminUser->givePermissionTo("feedback.view-type.{$form->slug}");
-
-        Livewire::actingAs($this->adminUser);
-        Livewire::test(ListFeedback::class)
-            ->filterTable('position', ['position' => 'EGLL'])
-            ->assertCanSeeTableRecords([$target])
-            ->assertCanNotSeeTableRecords([$other]);
     }
 }

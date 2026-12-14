@@ -24,35 +24,7 @@ class UsersRelationManagerTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function it_hides_the_attach_action_without_the_role_delegate_permission(): void
-    {
-        $this->actingAsAdminUser(['account.view-insensitive.*', 'role.view.*', 'role.edit.*']);
-
-        Livewire::test(UsersRelationManager::class, [
-            'ownerRecord' => $this->role,
-            'pageClass' => EditRole::class,
-        ])->assertTableActionHidden('attach');
-    }
-
-    #[Test]
-    public function it_does_not_attach_a_user_without_the_role_delegate_permission(): void
-    {
-        $this->actingAsAdminUser(['account.view-insensitive.*', 'role.view.*', 'role.edit.*']);
-
-        $member = Account::factory()->createQuietly();
-
-        Livewire::test(UsersRelationManager::class, [
-            'ownerRecord' => $this->role,
-            'pageClass' => EditRole::class,
-        ])
-            ->mountTableAction('attach')
-            ->assertTableActionNotMounted('attach');
-
-        $this->assertFalse($member->fresh()->hasRole($this->role));
-    }
-
-    #[Test]
-    public function it_hides_the_detach_actions_without_the_role_delegate_permission(): void
+    public function it_hides_and_blocks_attach_and_detach_without_the_role_delegate_permission(): void
     {
         DB::table('mship_account_role')->insert([
             'model_type' => Account::class,
@@ -62,15 +34,21 @@ class UsersRelationManagerTest extends BaseAdminTestCase
 
         $this->actingAsAdminUser(['account.view-insensitive.*', 'role.view.*', 'role.edit.*']);
 
+        $member = Account::factory()->createQuietly();
+
         Livewire::test(UsersRelationManager::class, [
             'ownerRecord' => $this->role,
             'pageClass' => EditRole::class,
         ])
+            ->assertTableActionHidden('attach')
+            ->mountTableAction('attach')
+            ->assertTableActionNotMounted('attach')
             ->assertTableActionHidden('detach', $this->privacc)
             ->assertTableBulkActionHidden('detach')
             ->mountTableAction('detach', $this->privacc)
             ->assertTableActionNotMounted('detach');
 
+        $this->assertFalse($member->fresh()->hasRole($this->role));
         $this->assertTrue($this->privacc->fresh()->hasRole($this->role));
     }
 

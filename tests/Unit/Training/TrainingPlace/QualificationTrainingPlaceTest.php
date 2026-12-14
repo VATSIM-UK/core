@@ -75,84 +75,61 @@ class QualificationTrainingPlaceTest extends TestCase
     }
 
     #[Test]
-    public function it_assigns_mentoring_permissions_using_the_mapped_cts_position_for_a_qualification(): void
+    public function it_assigns_mentoring_permissions_using_the_mapped_cts_position_for_each_qualification(): void
     {
-        $ctsPosition = CtsPosition::firstOrCreate(['callsign' => 'P1_PPL(A)']);
-        $qualification = $this->pilotQualification();
+        $cases = [
+            'PPL' => [
+                fn () => $this->pilotQualification(),
+                'P1_PPL(A)',
+                null,
+                null,
+            ],
+            'ATPL' => [
+                fn () => Qualification::firstWhere('code', 'ATPL')
+                    ?? Qualification::factory()->create(['code' => 'ATPL', 'type' => 'pilot', 'vatsim' => 15]),
+                'P4_ATPL(A)',
+                'P4 Training',
+                null,
+            ],
+            'TFP' => [
+                fn () => Qualification::firstWhere('code', 'TFP')
+                    ?? Qualification::factory()->pilotVirtual()->create(['code' => 'TFP']),
+                'TFP_FLIGHT',
+                'TFP Training',
+                WaitingList::PILOT_DEPARTMENT,
+            ],
+        ];
 
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
+        foreach ($cases as $code => [$resolveQualification, $callsign, $expectedCategory, $expectedDepartment]) {
+            $ctsPosition = CtsPosition::firstOrCreate(['callsign' => $callsign]);
+            $qualification = $resolveQualification();
 
-        $trainingPlace = TrainingPlace::withoutEvents(function () use ($qualification, $student) {
-            return TrainingPlace::factory()
-                ->forQualification($qualification)
-                ->create(['account_id' => $student->id]);
-        });
+            $student = Account::factory()->create();
+            Member::factory()->create(['cid' => $student->id]);
 
-        (new TrainingPlaceService)->assignMentoringPermissions($trainingPlace);
+            $trainingPlace = TrainingPlace::withoutEvents(function () use ($qualification, $student) {
+                return TrainingPlace::factory()
+                    ->forQualification($qualification)
+                    ->create(['account_id' => $student->id]);
+            });
 
-        $this->assertDatabaseHas('position_validations', [
-            'member_id' => $student->member->id,
-            'position_id' => $ctsPosition->id,
-            'status' => PositionValidationStatusEnum::Student->value,
-        ], 'cts');
-    }
+            if ($expectedCategory !== null) {
+                $this->assertSame($expectedCategory, $trainingPlace->category, $code);
+                $this->assertSame([$callsign], $trainingPlace->trainableCtsPositions(), $code);
+            }
 
-    #[Test]
-    public function it_assigns_p4_session_request_access_for_an_atpl_training_place(): void
-    {
-        $ctsPosition = CtsPosition::firstOrCreate(['callsign' => 'P4_ATPL(A)']);
-        $qualification = Qualification::firstWhere('code', 'ATPL')
-            ?? Qualification::factory()->create(['code' => 'ATPL', 'type' => 'pilot', 'vatsim' => 15]);
+            if ($expectedDepartment !== null) {
+                $this->assertSame($expectedDepartment, $trainingPlace->department, $code);
+            }
 
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
+            (new TrainingPlaceService)->assignMentoringPermissions($trainingPlace);
 
-        $trainingPlace = TrainingPlace::withoutEvents(function () use ($qualification, $student) {
-            return TrainingPlace::factory()
-                ->forQualification($qualification)
-                ->create(['account_id' => $student->id]);
-        });
-
-        $this->assertSame('P4 Training', $trainingPlace->category);
-        $this->assertSame(['P4_ATPL(A)'], $trainingPlace->trainableCtsPositions());
-
-        (new TrainingPlaceService)->assignMentoringPermissions($trainingPlace);
-
-        $this->assertDatabaseHas('position_validations', [
-            'member_id' => $student->member->id,
-            'position_id' => $ctsPosition->id,
-            'status' => PositionValidationStatusEnum::Student->value,
-        ], 'cts');
-    }
-
-    #[Test]
-    public function it_resolves_tfp_category_and_student_cts_callsign_for_virtual_qualification_places(): void
-    {
-        CtsPosition::firstOrCreate(['callsign' => 'TFP_FLIGHT']);
-        $qualification = Qualification::firstWhere('code', 'TFP')
-            ?? Qualification::factory()->pilotVirtual()->create(['code' => 'TFP']);
-
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
-
-        $trainingPlace = TrainingPlace::withoutEvents(function () use ($qualification, $student) {
-            return TrainingPlace::factory()
-                ->forQualification($qualification)
-                ->create(['account_id' => $student->id]);
-        });
-
-        $this->assertSame('TFP Training', $trainingPlace->category);
-        $this->assertSame(['TFP_FLIGHT'], $trainingPlace->trainableCtsPositions());
-        $this->assertSame(WaitingList::PILOT_DEPARTMENT, $trainingPlace->department);
-
-        (new TrainingPlaceService)->assignMentoringPermissions($trainingPlace);
-
-        $this->assertDatabaseHas('position_validations', [
-            'member_id' => $student->member->id,
-            'position_id' => CtsPosition::where('callsign', 'TFP_FLIGHT')->firstOrFail()->id,
-            'status' => PositionValidationStatusEnum::Student->value,
-        ], 'cts');
+            $this->assertDatabaseHas('position_validations', [
+                'member_id' => $student->member->id,
+                'position_id' => $ctsPosition->id,
+                'status' => PositionValidationStatusEnum::Student->value,
+            ], 'cts');
+        }
     }
 
     #[Test]

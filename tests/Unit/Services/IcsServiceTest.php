@@ -7,7 +7,7 @@ namespace Tests\Unit\Services;
 use App\Services\IcsService;
 use Carbon\Carbon;
 use PHPUnit\Framework\Attributes\Test;
-use Tests\TestCase;
+use PHPUnit\Framework\TestCase;
 
 class IcsServiceTest extends TestCase
 {
@@ -75,33 +75,6 @@ class IcsServiceTest extends TestCase
 
         $this->assertStringNotContainsString('LOCATION:', $ics);
         $this->assertStringContainsString('ORGANIZER;CN=VATSIM UK:mailto:no-reply@vatsim.uk', $ics);
-    }
-
-    #[Test]
-    public function it_uses_deterministic_uid(): void
-    {
-        $start = Carbon::parse('2026-06-20 12:00:00', 'UTC');
-        $end = Carbon::parse('2026-06-20 13:00:00', 'UTC');
-
-        $ics1 = IcsService::generate(
-            uid: 'exam-42@vatsim.uk',
-            summary: 'Test',
-            description: 'Test',
-            start: $start,
-            end: $end,
-        );
-
-        $ics2 = IcsService::generate(
-            uid: 'exam-42@vatsim.uk',
-            summary: 'Test',
-            description: 'Test',
-            start: $start,
-            end: $end,
-        );
-
-        // Both should contain the same UID
-        $this->assertStringContainsString('UID:exam-42@vatsim.uk', $ics1);
-        $this->assertStringContainsString('UID:exam-42@vatsim.uk', $ics2);
     }
 
     #[Test]

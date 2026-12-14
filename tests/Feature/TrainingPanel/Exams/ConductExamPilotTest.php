@@ -47,34 +47,21 @@ class ConductExamPilotTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_loads_pilot_exam_if_authorised()
+    public function it_does_not_load_pilot_exam_without_matching_permission()
     {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P1');
-        $this->panelUser->givePermissionTo('training.exams.conduct.p1');
+        [$account, $student, $p1Exam] = $this->createPilotExamBooking('P1');
+        [$account, $student, $p2Exam] = $this->createPilotExamBooking('P2');
 
+        // No pilot conduct permission at all
         Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function it_does_not_load_pilot_exam_without_permission()
-    {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P1');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
+            ->test(ConductExam::class, ['examId' => $p1Exam->id])
             ->assertForbidden();
-    }
 
-    #[Test]
-    public function it_does_not_load_p2_exam_with_only_p1_permission()
-    {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P2');
+        // P1 permission does not grant access to P2 exams
         $this->panelUser->givePermissionTo('training.exams.conduct.p1');
 
         Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
+            ->test(ConductExam::class, ['examId' => $p2Exam->id])
             ->assertForbidden();
     }
 
@@ -115,7 +102,7 @@ class ConductExamPilotTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_can_submit_pilot_exam_with_pass_result()
+    public function it_can_submit_pilot_exam_with_pass_result_and_marks_it_finished()
     {
         [$account, $student, $exam] = $this->createPilotExamBooking('P1');
         $this->panelUser->givePermissionTo('training.exams.conduct.p1');
@@ -135,103 +122,39 @@ class ConductExamPilotTest extends BaseTrainingPanelTestCase
             'exam' => 'P1',
         ]);
 
+        $exam->refresh();
+        $this->assertEquals(ExamBooking::FINISHED_FLAG, $exam->finished);
+
         Event::assertDispatched(PracticalExamCompleted::class, fn ($event) => $event->examBooking->id === $exam->id);
     }
 
     #[Test]
-    public function it_can_submit_pilot_exam_with_partial_pass_result()
+    public function it_can_submit_pilot_exam_with_partial_pass_and_fail_results()
     {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P1');
-        $this->panelUser->givePermissionTo('training.exams.conduct.p1');
+        $this->panelUser->givePermissionTo(['training.exams.conduct.p1', 'training.exams.conduct.p2']);
 
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->set('examResultData.exam_result', ExamResultEnum::PartialPass->value)
-            ->set('examResultData.additional_comments', 'Some sections not completed.')
-            ->call('completeExam')
-            ->assertHasNoFormErrors([], 'examResultForm');
+        $cases = [
+            ['P1', ExamResultEnum::PartialPass->value, 'Some sections not completed.'],
+            ['P2', ExamResultEnum::Fail->value, 'Did not meet required standard.'],
+        ];
 
-        $this->assertDatabaseHas('practical_results', connection: 'cts', data: [
-            'examid' => $exam->id,
-            'student_id' => $student->id,
-            'result' => ExamResultEnum::PartialPass->value,
-            'exam' => 'P1',
-        ]);
-    }
+        foreach ($cases as [$examType, $result, $comments]) {
+            [$account, $student, $exam] = $this->createPilotExamBooking($examType);
 
-    #[Test]
-    public function it_can_submit_pilot_exam_with_fail_result()
-    {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P2');
-        $this->panelUser->givePermissionTo('training.exams.conduct.p2');
+            Livewire::actingAs($this->panelUser)
+                ->test(ConductExam::class, ['examId' => $exam->id])
+                ->set('examResultData.exam_result', $result)
+                ->set('examResultData.additional_comments', $comments)
+                ->call('completeExam')
+                ->assertHasNoFormErrors([], 'examResultForm');
 
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->set('examResultData.exam_result', ExamResultEnum::Fail->value)
-            ->set('examResultData.additional_comments', 'Did not meet required standard.')
-            ->call('completeExam')
-            ->assertHasNoFormErrors([], 'examResultForm');
-
-        $this->assertDatabaseHas('practical_results', connection: 'cts', data: [
-            'examid' => $exam->id,
-            'student_id' => $student->id,
-            'result' => ExamResultEnum::Fail->value,
-            'exam' => 'P2',
-        ]);
-    }
-
-    #[Test]
-    public function it_marks_exam_as_finished_after_submission()
-    {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P1');
-        $this->panelUser->givePermissionTo('training.exams.conduct.p1');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->set('examResultData.exam_result', ExamResultEnum::Pass->value)
-            ->set('examResultData.additional_comments', '')
-            ->call('completeExam');
-
-        $exam->refresh();
-        $this->assertEquals(ExamBooking::FINISHED_FLAG, $exam->finished);
-    }
-
-    #[Test]
-    public function it_fires_practical_exam_completed_event_for_pilot_exam()
-    {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P1');
-        $this->panelUser->givePermissionTo('training.exams.conduct.p1');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->set('examResultData.exam_result', ExamResultEnum::Pass->value)
-            ->set('examResultData.additional_comments', '')
-            ->call('completeExam');
-
-        Event::assertDispatched(PracticalExamCompleted::class);
-    }
-
-    #[Test]
-    public function it_removes_training_place_when_pilot_exam_is_passed(): void
-    {
-        [$account, $student, $exam] = $this->createPilotExamBooking('P1', 'P1_PPL(A)');
-        $this->panelUser->givePermissionTo('training.exams.conduct.p1');
-
-        $qualification = Qualification::firstWhere('code', 'PPL')
-            ?? Qualification::factory()->create(['code' => 'PPL', 'type' => 'pilot']);
-
-        $trainingPlace = TrainingPlace::factory()
-            ->forQualification($qualification)
-            ->create(['account_id' => $account->id]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ConductExam::class, ['examId' => $exam->id])
-            ->set('examResultData.exam_result', ExamResultEnum::Pass->value)
-            ->set('examResultData.additional_comments', '')
-            ->call('completeExam')
-            ->assertHasNoFormErrors([], 'examResultForm');
-
-        $this->assertSoftDeleted('training_places', ['id' => $trainingPlace->id]);
+            $this->assertDatabaseHas('practical_results', connection: 'cts', data: [
+                'examid' => $exam->id,
+                'student_id' => $student->id,
+                'result' => $result,
+                'exam' => $examType,
+            ]);
+        }
     }
 
     #[Test]

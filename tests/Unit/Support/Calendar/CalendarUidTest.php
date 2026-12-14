@@ -10,14 +10,14 @@ use App\Models\Cts\ExamBooking;
 use App\Models\Cts\Session;
 use App\Support\Calendar\CalendarUid;
 use PHPUnit\Framework\Attributes\Test;
-use Tests\TestCase;
+use PHPUnit\Framework\TestCase;
 
 class CalendarUidTest extends TestCase
 {
     #[Test]
     public function it_uses_the_booking_id_for_standard_bookings(): void
     {
-        $booking = Booking::factory()->make([
+        $booking = (new Booking)->forceFill([
             'id' => 99,
             'type' => Booking::TYPE_STANDARD,
         ]);
@@ -28,7 +28,7 @@ class CalendarUidTest extends TestCase
     #[Test]
     public function it_matches_the_email_uid_for_exams(): void
     {
-        $booking = Booking::factory()->make([
+        $booking = (new Booking)->forceFill([
             'id' => 99,
             'type' => Booking::TYPE_EXAM,
             'bookable_type' => ExamBooking::class,
@@ -42,7 +42,7 @@ class CalendarUidTest extends TestCase
     #[Test]
     public function it_matches_the_email_uid_for_mentoring_sessions(): void
     {
-        $booking = Booking::factory()->make([
+        $booking = (new Booking)->forceFill([
             'id' => 99,
             'type' => Booking::TYPE_MENTORING,
             'bookable_type' => Session::class,
@@ -56,7 +56,7 @@ class CalendarUidTest extends TestCase
     #[Test]
     public function it_falls_back_to_the_booking_id_when_the_bookable_id_is_missing(): void
     {
-        $booking = Booking::factory()->make([
+        $booking = (new Booking)->forceFill([
             'id' => 99,
             'type' => Booking::TYPE_EXAM,
             'bookable_type' => ExamBooking::class,
@@ -71,7 +71,7 @@ class CalendarUidTest extends TestCase
     {
         // CTS booking ids share a numeric space with exam and session ids, so
         // they must not borrow the exam/session prefixes.
-        $booking = Booking::factory()->make([
+        $booking = (new Booking)->forceFill([
             'id' => 99,
             'type' => Booking::TYPE_EXAM,
             'bookable_type' => CtsBooking::class,

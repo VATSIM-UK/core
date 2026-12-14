@@ -46,21 +46,31 @@ class WaitingListAccountCtsTheoryTest extends TestCase
     }
 
     #[Test]
-    public function it_should_detect_when_theory_exam_passed()
+    public function it_should_only_detect_a_pass_at_the_configured_exam_level()
     {
         $waitingListAccount = $this->setupWaitingList('S3');
-        $this->createTheoryResult('S3', true);
+        $unconfiguredWaitingListAccount = $this->setupWaitingList(null);
 
-        $this->assertTrue($waitingListAccount->theoryExamPassed);
-    }
+        // No theory result found.
+        $this->assertFalse($waitingListAccount->fresh()->theoryExamPassed);
 
-    #[Test]
-    public function it_should_detect_when_theory_exam_failed()
-    {
-        $waitingListAccount = $this->setupWaitingList('S3');
+        // Passes at other levels are ignored.
+        $this->createTheoryResult('S2', true);
+        $this->assertFalse($waitingListAccount->fresh()->theoryExamPassed);
+
+        // Failures (including multiple) at the configured level do not count.
         $this->createTheoryResult('S3', false);
+        $this->assertFalse($waitingListAccount->fresh()->theoryExamPassed);
 
-        $this->assertFalse($waitingListAccount->theoryExamPassed);
+        $this->createTheoryResult('S3', false);
+        $this->assertFalse($waitingListAccount->fresh()->theoryExamPassed);
+
+        // A pass after previous failures is detected.
+        $this->createTheoryResult('S3', true);
+        $this->assertTrue($waitingListAccount->fresh()->theoryExamPassed);
+
+        // No exam configured.
+        $this->assertFalse($unconfiguredWaitingListAccount->fresh()->theoryExamPassed);
     }
 
     #[Test]
@@ -68,54 +78,6 @@ class WaitingListAccountCtsTheoryTest extends TestCase
     {
         $waitingListAccount = $this->setupWaitingList('P1', WaitingList::PILOT_DEPARTMENT);
         $this->createTheoryResult('P1', true);
-
-        $this->assertTrue($waitingListAccount->theoryExamPassed);
-    }
-
-    #[Test]
-    public function it_should_return_null_when_no_exam_configured()
-    {
-        $waitingListAccount = $this->setupWaitingList(null);
-        $this->createTheoryResult('S3', true);
-
-        $this->assertFalse($waitingListAccount->theoryExamPassed);
-    }
-
-    #[Test]
-    public function it_should_return_null_when_no_theory_result_found()
-    {
-        $waitingListAccount = $this->setupWaitingList('S3');
-        // note no exam pass
-
-        $this->assertFalse($waitingListAccount->theoryExamPassed);
-    }
-
-    #[Test]
-    public function it_should_only_detect_passes_at_the_configured_exam_level()
-    {
-        $waitingListAccount = $this->setupWaitingList('S3');
-        $this->createTheoryResult('S2', true);
-
-        $this->assertFalse($waitingListAccount->theoryExamPassed);
-    }
-
-    #[Test]
-    public function it_should_disregard_multiple_failures_at_configured_level()
-    {
-        $waitingListAccount = $this->setupWaitingList('S3');
-        $this->createTheoryResult('S3', false);
-        $this->createTheoryResult('S3', false);
-
-        $this->assertFalse($waitingListAccount->theoryExamPassed);
-    }
-
-    #[Test]
-    public function it_should_display_passed_with_previous_failures_and_then_pass()
-    {
-        $waitingListAccount = $this->setupWaitingList('S3');
-        $this->createTheoryResult('S3', false);
-        $this->createTheoryResult('S3', false);
-        $this->createTheoryResult('S3', true);
 
         $this->assertTrue($waitingListAccount->theoryExamPassed);
     }

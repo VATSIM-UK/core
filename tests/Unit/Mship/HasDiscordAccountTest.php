@@ -85,64 +85,26 @@ class HasDiscordAccountTest extends TestCase
         Event::assertDispatched(DiscordUnlinked::class, fn (DiscordUnlinked $event) => $event->account->is($account));
     }
 
-    public function test_includes_cid_in_name()
+    public function test_discord_name_includes_cid_and_truncates_to_32_characters()
     {
-        $user = Account::factory()->createQuietly([
-            'name_first' => 'Test',
-            'name_last' => 'Name',
-            'id' => 123456789,
-        ]);
+        $cases = [
+            ['Test', 'Name', 'Test Name - 123456789'],
+            // takes first character of last name
+            ['Test', 'This is a very long name that is over 32 characters long', 'Test T - 123456789'],
+            ['The Peoples Front', 'Judea', 'The Peoples Front J - 123456789'],
+            ['My Very Long First Name That Exceeds The Limit', 'Another Very Long Last Name That Exceeds The Limit', 'My Very Long First A - 123456789'],
+            ['MyVeryLongFirstNameThatExceedsTheLimit', 'AnotherVeryLongLastNameThatExceedsTheLimit', 'MyVeryLongFirstNam A - 123456789'],
+        ];
 
-        $this->assertEquals('Test Name - 123456789', $user->discordName);
-    }
+        $user = Account::factory()->createQuietly(['id' => 123456789]);
 
-    public function test_include_cid_in_name_when_name_too_long()
-    {
-        $user = Account::factory()->createQuietly([
-            'name_first' => 'Test',
-            'name_last' => 'Name',
-            'id' => 123456789,
-        ]);
+        foreach ($cases as [$first, $last, $expected]) {
+            $user->name_first = $first;
+            $user->name_last = $last;
 
-        $user->name_last = 'This is a very long name that is over 32 characters long';
-        // takes first character of last name
-        $this->assertEquals('Test T - 123456789', $user->discordName);
-        $this->assertLessThanOrEqual(32, strlen($user->discordName));
-    }
-
-    public function test_longer_names_with_middle_name()
-    {
-        $user = Account::factory()->createQuietly([
-            'name_first' => 'The Peoples Front',
-            'name_last' => 'Judea',
-            'id' => 123456789,
-        ]);
-
-        $this->assertEquals('The Peoples Front J - 123456789', $user->discordName);
-        $this->assertLessThanOrEqual(32, strlen($user->discordName));
-    }
-
-    public function test_longer_first_names_with_middle_name()
-    {
-        $user = Account::factory()->createQuietly([
-            'name_first' => 'My Very Long First Name That Exceeds The Limit',
-            'name_last' => 'Another Very Long Last Name That Exceeds The Limit',
-            'id' => 123456789,
-        ]);
-
-        $this->assertEquals('My Very Long First A - 123456789', $user->discordName);
-        $this->assertLessThanOrEqual(32, strlen($user->discordName));
-    }
-
-    public function test_supertruncate()
-    {
-        $user = Account::factory()->createQuietly([
-            'name_first' => 'MyVeryLongFirstNameThatExceedsTheLimit',
-            'name_last' => 'AnotherVeryLongLastNameThatExceedsTheLimit',
-            'id' => 123456789,
-        ]);
-        $this->assertEquals('MyVeryLongFirstNam A - 123456789', $user->discordName);
-        $this->assertLessThanOrEqual(32, strlen($user->discordName));
+            $this->assertEquals($expected, $user->discordName);
+            $this->assertLessThanOrEqual(32, strlen($user->discordName));
+        }
     }
 
     public function test_banned_user_with_booster_role_preserves_booster_role()

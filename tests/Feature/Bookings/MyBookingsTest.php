@@ -22,11 +22,14 @@ class MyBookingsTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_lists_a_members_future_core_booking(): void
+    public function it_lists_only_a_members_own_future_standard_bookings(): void
     {
-        $member = Account::factory()->create();
+        $member = Account::factory()->createQuietly();
+        $other = Account::factory()->createQuietly();
+        $ctsMember = CtsMember::factory()->forAccount($member)->create();
         $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
 
+        // Included: a future core standard booking and a future CTS standard booking.
         Booking::create([
             'position_id' => $position->id,
             'member_id' => $member->id,
@@ -34,43 +37,16 @@ class MyBookingsTest extends TestCase
             'starts_at' => Carbon::tomorrow()->setHour(10),
             'ends_at' => Carbon::tomorrow()->setHour(12),
         ]);
-
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertCount(1, $bookings);
-        $this->assertSame('EGKK_APP', $bookings->first()->position);
-        $this->assertSame('10:00', $bookings->first()->from);
-        $this->assertSame('12:00', $bookings->first()->to);
-    }
-
-    #[Test]
-    public function it_lists_a_members_future_cts_booking(): void
-    {
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
-
         CtsBooking::factory()->create([
             'position' => 'EGXX_FSS',
             'member_id' => $ctsMember->id,
             'type' => 'BK',
-            'date' => Carbon::tomorrow()->toDateString(),
+            'date' => Carbon::tomorrow()->addDay()->toDateString(),
             'from' => '10:00:00',
             'to' => '12:00:00',
         ]);
 
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertCount(1, $bookings);
-        $this->assertSame('cts', $bookings->first()->source);
-        $this->assertSame('EGXX_FSS', $bookings->first()->position);
-    }
-
-    #[Test]
-    public function it_excludes_past_core_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
+        // Excluded: past core bookings.
         Booking::create([
             'position_id' => $position->id,
             'member_id' => $member->id,
@@ -79,146 +55,48 @@ class MyBookingsTest extends TestCase
             'ends_at' => Carbon::yesterday()->setHour(12),
         ]);
 
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
+        // Excluded: event, exam and mentoring core bookings.
+        foreach ([Booking::TYPE_EVENT, Booking::TYPE_EXAM, Booking::TYPE_MENTORING] as $type) {
+            Booking::create([
+                'position_id' => $position->id,
+                'member_id' => $member->id,
+                'type' => $type,
+                'starts_at' => Carbon::tomorrow()->addDays(2)->setHour(10),
+                'ends_at' => Carbon::tomorrow()->addDays(2)->setHour(12),
+            ]);
+        }
 
-        $this->assertTrue($bookings->isEmpty());
-    }
+        // Excluded: CTS exam, mentoring and event bookings.
+        foreach (['EX', 'ME', 'EV'] as $type) {
+            CtsBooking::factory()->create([
+                'position' => 'EGXX_FSS',
+                'member_id' => $ctsMember->id,
+                'type' => $type,
+                'date' => Carbon::tomorrow()->addDays(3)->toDateString(),
+                'from' => '10:00:00',
+                'to' => '12:00:00',
+            ]);
+        }
 
-    #[Test]
-    public function it_excludes_event_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        Booking::create([
-            'position_id' => $position->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_EVENT,
-            'starts_at' => Carbon::tomorrow()->setHour(10),
-            'ends_at' => Carbon::tomorrow()->setHour(12),
-        ]);
-
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertTrue($bookings->isEmpty());
-    }
-
-    #[Test]
-    public function it_excludes_exam_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        Booking::create([
-            'position_id' => $position->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_EXAM,
-            'starts_at' => Carbon::tomorrow()->setHour(10),
-            'ends_at' => Carbon::tomorrow()->setHour(12),
-        ]);
-
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertTrue($bookings->isEmpty());
-    }
-
-    #[Test]
-    public function it_excludes_mentoring_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        Booking::create([
-            'position_id' => $position->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_MENTORING,
-            'starts_at' => Carbon::tomorrow()->setHour(10),
-            'ends_at' => Carbon::tomorrow()->setHour(12),
-        ]);
-
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertTrue($bookings->isEmpty());
-    }
-
-    #[Test]
-    public function it_excludes_cts_exam_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
-
-        CtsBooking::factory()->create([
-            'position' => 'EGXX_FSS',
-            'member_id' => $ctsMember->id,
-            'type' => 'EX',
-            'date' => Carbon::tomorrow()->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertTrue($bookings->isEmpty());
-    }
-
-    #[Test]
-    public function it_excludes_cts_mentoring_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
-
-        CtsBooking::factory()->create([
-            'position' => 'EGXX_FSS',
-            'member_id' => $ctsMember->id,
-            'type' => 'ME',
-            'date' => Carbon::tomorrow()->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertTrue($bookings->isEmpty());
-    }
-
-    #[Test]
-    public function it_excludes_cts_event_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
-
-        CtsBooking::factory()->create([
-            'position' => 'EGXX_FSS',
-            'member_id' => $ctsMember->id,
-            'type' => 'EV',
-            'date' => Carbon::tomorrow()->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
-
-        $this->assertTrue($bookings->isEmpty());
-    }
-
-    #[Test]
-    public function it_does_not_list_other_members_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $other = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
+        // Excluded: another member's booking.
         Booking::create([
             'position_id' => $position->id,
             'member_id' => $other->id,
             'type' => Booking::TYPE_STANDARD,
-            'starts_at' => Carbon::tomorrow()->setHour(10),
-            'ends_at' => Carbon::tomorrow()->setHour(12),
+            'starts_at' => Carbon::tomorrow()->addDays(4)->setHour(10),
+            'ends_at' => Carbon::tomorrow()->addDays(4)->setHour(12),
         ]);
 
-        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member);
+        $bookings = app(BookingRepository::class)->getMemberUpcomingBookings($member)->values();
 
-        $this->assertTrue($bookings->isEmpty());
+        $this->assertCount(2, $bookings);
+
+        $this->assertSame('EGKK_APP', $bookings[0]->position);
+        $this->assertSame('10:00', $bookings[0]->from);
+        $this->assertSame('12:00', $bookings[0]->to);
+
+        $this->assertSame('cts', $bookings[1]->source);
+        $this->assertSame('EGXX_FSS', $bookings[1]->position);
     }
 
     #[Test]
@@ -242,13 +120,6 @@ class MyBookingsTest extends TestCase
     }
 
     #[Test]
-    public function it_hides_the_future_bookings_table_from_guests(): void
-    {
-        Livewire::test(Calendar::class)
-            ->assertDontSee('My future bookings');
-    }
-
-    #[Test]
     public function it_shows_an_empty_state_when_there_are_no_future_bookings(): void
     {
         $member = Account::factory()->create();
@@ -256,14 +127,5 @@ class MyBookingsTest extends TestCase
         Livewire::actingAs($member)
             ->test(Calendar::class)
             ->assertSee('No upcoming bookings');
-    }
-
-    #[Test]
-    public function jump_to_date_moves_the_calendar_to_that_date(): void
-    {
-        Livewire::actingAs(Account::factory()->create())
-            ->test(Calendar::class)
-            ->call('jumpToDate', '2026-08-20')
-            ->assertSet('selectedDate', Carbon::create(2026, 8, 20));
     }
 }

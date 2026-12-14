@@ -32,91 +32,52 @@ class RemoveInactiveMentoringPermissionsCommandTest extends TestCase
     }
 
     #[Test]
-    public function it_removes_permissions_and_notifies_inactive_mentors(): void
+    public function it_removes_permissions_and_notifies_only_inactive_mentors(): void
     {
-        $mentor = $this->createMentor();
-        $position = $this->assignMentor($mentor, 'S2 Training', ['EGCMDTWR_TWR']);
-        $this->ageMentorAssignment($mentor, now()->subMonths(6)->subDay());
+        $inactive = $this->createMentor();
+        $inactivePosition = $this->assignMentor($inactive, 'S2 Training', ['EGCMDTWR_TWR']);
+        $this->ageMentorAssignment($inactive, now()->subMonths(6)->subDay());
+
+        // Active mentor
+        $active = $this->createMentor();
+        $activePosition = $this->assignMentor($active, 'S2 Training', ['EGCMDACT_TWR']);
+        $this->createMentoringSession($active, 'EGCMDACT_TWR', now()->subMonth());
+
+        // Newly assigned mentor without sessions
+        $new = $this->createMentor();
+        $newPosition = $this->assignMentor($new, 'S2 Training', ['EGCMDNEW_TWR']);
+
+        // Re-granted mentor whose older sessions are stale
+        $regranted = $this->createMentor();
+        $regrantedPosition = $this->assignMentor($regranted, 'S2 Training', ['EGCMDREG_TWR']);
+        $this->createMentoringSession($regranted, 'EGCMDREG_TWR', now()->subMonths(9));
+        $this->ageMentorAssignment($regranted, now()->subDay());
+
+        // Exempt training staff
+        $staff = $this->createMentor();
+        $staffPosition = $this->assignMentor($staff, 'S3 Training', ['EGCMDSTF_APP']);
+        $this->ageMentorAssignment($staff, now()->subMonths(6)->subDay());
+
+        Role::firstOrCreate(['name' => 'ATC Training Manager', 'guard_name' => 'web']);
+        $staff->assignRole('ATC Training Manager');
 
         $this->artisan('training:remove-inactive-mentoring-permissions')->assertExitCode(0);
 
         $this->assertDatabaseMissing('mentor_training_positions', [
-            'account_id' => $mentor->id,
-            'mentorable_id' => $position->id,
+            'account_id' => $inactive->id,
+            'mentorable_id' => $inactivePosition->id,
         ]);
 
-        Notification::assertSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
-    }
+        Notification::assertSentTo($inactive, MentoringPermissionsRemovedForInactivityNotification::class);
 
-    #[Test]
-    public function it_does_not_touch_active_mentors(): void
-    {
-        $mentor = $this->createMentor();
-        $position = $this->assignMentor($mentor, 'S2 Training', ['EGCMDACT_TWR']);
-        $this->createMentoringSession($mentor, 'EGCMDACT_TWR', now()->subMonth());
+        foreach ([[$active, $activePosition], [$new, $newPosition], [$regranted, $regrantedPosition], [$staff, $staffPosition]] as [$mentor, $position]) {
+            $this->assertDatabaseHas('mentor_training_positions', [
+                'account_id' => $mentor->id,
+                'mentorable_id' => $position->id,
+            ]);
 
-        $this->artisan('training:remove-inactive-mentoring-permissions')->assertExitCode(0);
-
-        $this->assertDatabaseHas('mentor_training_positions', [
-            'account_id' => $mentor->id,
-            'mentorable_id' => $position->id,
-        ]);
-
-        Notification::assertNotSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
-    }
-
-    #[Test]
-    public function it_does_not_touch_newly_assigned_mentors_without_sessions(): void
-    {
-        $mentor = $this->createMentor();
-        $position = $this->assignMentor($mentor, 'S2 Training', ['EGCMDNEW_TWR']);
-
-        $this->artisan('training:remove-inactive-mentoring-permissions')->assertExitCode(0);
-
-        $this->assertDatabaseHas('mentor_training_positions', [
-            'account_id' => $mentor->id,
-            'mentorable_id' => $position->id,
-        ]);
-
-        Notification::assertNotSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
-    }
-
-    #[Test]
-    public function it_does_not_touch_a_regranted_mentor_whose_older_sessions_are_stale(): void
-    {
-        $mentor = $this->createMentor();
-        $position = $this->assignMentor($mentor, 'S2 Training', ['EGCMDREG_TWR']);
-        $this->createMentoringSession($mentor, 'EGCMDREG_TWR', now()->subMonths(9));
-        $this->ageMentorAssignment($mentor, now()->subDay());
-
-        $this->artisan('training:remove-inactive-mentoring-permissions')->assertExitCode(0);
-
-        $this->assertDatabaseHas('mentor_training_positions', [
-            'account_id' => $mentor->id,
-            'mentorable_id' => $position->id,
-        ]);
-
-        Notification::assertNotSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
-    }
-
-    #[Test]
-    public function it_does_not_touch_exempt_training_staff(): void
-    {
-        $mentor = $this->createMentor();
-        $position = $this->assignMentor($mentor, 'S3 Training', ['EGCMDSTF_APP']);
-        $this->ageMentorAssignment($mentor, now()->subMonths(6)->subDay());
-
-        Role::firstOrCreate(['name' => 'ATC Training Manager', 'guard_name' => 'web']);
-        $mentor->assignRole('ATC Training Manager');
-
-        $this->artisan('training:remove-inactive-mentoring-permissions')->assertExitCode(0);
-
-        $this->assertDatabaseHas('mentor_training_positions', [
-            'account_id' => $mentor->id,
-            'mentorable_id' => $position->id,
-        ]);
-
-        Notification::assertNotSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
+            Notification::assertNotSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
+        }
     }
 
     /**

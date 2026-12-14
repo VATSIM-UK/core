@@ -16,7 +16,7 @@ class SyncJobLoggingTest extends TestCase
     #[Test]
     public function a_failed_sync_job_logs_a_single_error_with_account_context()
     {
-        $account = Account::factory()->create();
+        $account = Account::factory()->createQuietly();
 
         Log::shouldReceive('error')->once()->withArgs(fn ($msg, $ctx) => $msg === 'Job failed'
             && $ctx['account_id'] === $account->id

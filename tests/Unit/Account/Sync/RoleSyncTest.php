@@ -51,7 +51,7 @@ class RoleSyncTest extends TestCase
     }
 
     #[Test]
-    public function it_triggers_jobs_when_a_role_is_assigned()
+    public function it_triggers_jobs_when_a_role_is_assigned_or_removed()
     {
         Queue::fake();
 
@@ -61,11 +61,8 @@ class RoleSyncTest extends TestCase
         Queue::assertPushed(SyncToMoodle::class, 1);
         Queue::assertPushed(SyncToHelpdesk::class, 1);
         Queue::assertPushed(SyncToDiscord::class, 1);
-    }
 
-    #[Test]
-    public function it_triggers_jobs_when_a_role_is_removed()
-    {
+        Cache::flush(); // Remove time lockout cache
         Queue::fake();
 
         event(new RoleRemoved($this->user, $this->role));

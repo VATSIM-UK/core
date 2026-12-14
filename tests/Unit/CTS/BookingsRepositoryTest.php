@@ -44,7 +44,7 @@ class BookingsRepositoryTest extends TestCase
     #[Test]
     public function it_can_return_a_list_of_bookings_for_today(): void
     {
-        Booking::factory()->count(10)->create([
+        Booking::factory()->count(2)->create([
             'starts_at' => $this->knownDate->copy()->setHour(10),
             'ends_at' => $this->knownDate->copy()->setHour(12),
         ]);
@@ -52,7 +52,7 @@ class BookingsRepositoryTest extends TestCase
         $bookings = $this->subjectUnderTest->getBookings(Carbon::parse($this->today));
 
         $this->assertInstanceOf(Collection::class, $bookings);
-        $this->assertCount(10, $bookings);
+        $this->assertCount(2, $bookings);
     }
 
     #[Test]
@@ -356,12 +356,12 @@ class BookingsRepositoryTest extends TestCase
     }
 
     #[Test]
-    public function it_renders_the_cts_callsign_for_core_bookings_without_a_core_position(): void
+    public function it_renders_the_cts_callsign_for_core_mirrors_of_cts_bookings(): void
     {
+        // Core mirror with no position_id (training position is not in core).
         $member = Account::factory()->create();
         $ctsMember = CtsMember::factory()->forAccount($member)->create();
 
-        // CTS booking on a training position NOT present in the core positions table.
         $cts = CtsBooking::factory()->create([
             'position' => 'EGSS_APP',
             'member_id' => $ctsMember->id,
@@ -371,8 +371,7 @@ class BookingsRepositoryTest extends TestCase
             'to' => '12:00:00',
         ]);
 
-        // Core mirror with no position_id (training position is not in core).
-        Booking::create([
+        $noPositionMirror = Booking::create([
             'position_id' => null,
             'member_id' => $member->id,
             'type' => Booking::TYPE_EXAM,
@@ -383,46 +382,43 @@ class BookingsRepositoryTest extends TestCase
             'bookable_id' => $cts->id,
         ]);
 
-        $bookings = $this->subjectUnderTest->getBookings(Carbon::parse($this->today));
-
-        $this->assertCount(1, $bookings, 'Core mirror and CTS row must deduplicate to one booking');
-        $this->assertSame('EGSS_APP', $bookings->first()->position, 'Must render the CTS callsign (cts-first)');
-    }
-
-    #[Test]
-    public function it_prefers_the_cts_callsign_over_the_core_position_callsign(): void
-    {
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
-
         // A core position exists, but the CTS booking is authoritative for the callsign,
         // so a divergent CTS callsign must win over the core position's callsign.
+        $otherMember = Account::factory()->create();
+        $otherCtsMember = CtsMember::factory()->forAccount($otherMember)->create();
         $position = Position::factory()->create(['callsign' => 'EGLL_APP', 'type' => Position::TYPE_APPROACH]);
 
-        $cts = CtsBooking::factory()->create([
+        $otherCts = CtsBooking::factory()->create([
             'position' => 'EGSS_APP',
-            'member_id' => $ctsMember->id,
+            'member_id' => $otherCtsMember->id,
             'type' => 'EX',
             'date' => $this->today,
-            'from' => '10:00:00',
-            'to' => '12:00:00',
+            'from' => '14:00:00',
+            'to' => '16:00:00',
         ]);
 
-        Booking::create([
+        $positionMirror = Booking::create([
             'position_id' => $position->id,
-            'member_id' => $member->id,
+            'member_id' => $otherMember->id,
             'type' => Booking::TYPE_EXAM,
-            'starts_at' => Carbon::parse($this->today.' 10:00:00'),
-            'ends_at' => Carbon::parse($this->today.' 12:00:00'),
-            'cts_booking_id' => $cts->id,
+            'starts_at' => Carbon::parse($this->today.' 14:00:00'),
+            'ends_at' => Carbon::parse($this->today.' 16:00:00'),
+            'cts_booking_id' => $otherCts->id,
             'bookable_type' => CtsBooking::class,
-            'bookable_id' => $cts->id,
+            'bookable_id' => $otherCts->id,
         ]);
 
         $bookings = $this->subjectUnderTest->getBookings(Carbon::parse($this->today));
 
-        $this->assertCount(1, $bookings);
-        $this->assertSame('EGSS_APP', $bookings->first()->position, 'The CTS callsign must win over the core position callsign');
-        $this->assertSame($position->id, $bookings->first()->position_id);
+        $this->assertCount(2, $bookings, 'Core mirrors and CTS rows must deduplicate to one booking each');
+
+        $first = $bookings->firstWhere('id', (string) $noPositionMirror->id);
+        $this->assertNotNull($first);
+        $this->assertSame('EGSS_APP', $first->position, 'Must render the CTS callsign (cts-first)');
+
+        $second = $bookings->firstWhere('id', (string) $positionMirror->id);
+        $this->assertNotNull($second);
+        $this->assertSame('EGSS_APP', $second->position, 'The CTS callsign must win over the core position callsign');
+        $this->assertSame($position->id, $second->position_id);
     }
 }

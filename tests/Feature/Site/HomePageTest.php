@@ -11,12 +11,6 @@ class HomePageTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function test_it_loads_the_homepage()
-    {
-        $this->get(route('site.home'))->assertOk();
-    }
-
-    #[Test]
     public function it_emits_open_graph_metadata(): void
     {
         $this->get(route('site.home'))

@@ -65,7 +65,7 @@ class OverrideExamReportServiceTest extends TestCase
         $this->actor->givePermissionTo('training.exams.override-result');
     }
 
-    public function test_rejects_actor_without_override_permission(): void
+    public function test_rejects_actor_without_permission_or_overriding_their_own_result(): void
     {
         $actor = Account::factory()->create();
 
@@ -80,10 +80,8 @@ class OverrideExamReportServiceTest extends TestCase
         );
 
         $this->assertSame(PracticalResult::PASSED, $this->practicalResult->fresh()->result);
-    }
 
-    public function test_rejects_student_overriding_their_own_result_even_with_permission(): void
-    {
+        // A student cannot override their own result even with the permission.
         $this->studentAccount->givePermissionTo('training.exams.override-result');
 
         $this->assertThrows(
@@ -230,6 +228,36 @@ class OverrideExamReportServiceTest extends TestCase
 
         $this->assertFalse($result);
         $this->assertSame($noteCount, $this->studentAccount->notes()->count());
+
+        // Criteria updates with identical values are not a change either.
+        $criteria = ExamCriteria::create([
+            'exam' => 'TWR',
+            'criteria' => 'Comms',
+            'deleted' => 0,
+        ]);
+
+        ExamCriteriaAssessment::create([
+            'examid' => $this->practicalResult->examid,
+            'criteria_id' => $criteria->id,
+            'result' => ExamCriteriaAssessment::MOSTLY_COMPETENT,
+            'notes' => 'Same notes',
+        ]);
+
+        $result = $service->handle($this->practicalResult->fresh(), [
+            'exam_result' => $this->practicalResult->result,
+            'reason' => 'No functional change',
+            'additional_comments' => $this->practicalResult->notes,
+            'criteria_updates' => [
+                $criteria->id => [
+                    'grade' => ExamCriteriaAssessment::MOSTLY_COMPETENT,
+                    'notes' => 'Same notes',
+                    'change_comments' => 'No changes made',
+                ],
+            ],
+        ], $this->actor);
+
+        $this->assertFalse($result);
+        $this->assertSame($noteCount, $this->studentAccount->notes()->count());
     }
 
     public function test_calls_resubmission_service_on_incomplete_result(): void
@@ -256,42 +284,6 @@ class OverrideExamReportServiceTest extends TestCase
             'additional_comments' => $this->practicalResult->notes,
             'criteria_updates' => [],
         ], $this->actor);
-    }
-
-    public function test_criteria_updates_with_identical_values_returns_false(): void
-    {
-        $service = app(OverrideExamReportService::class);
-
-        $criteria = ExamCriteria::create([
-            'exam' => 'TWR',
-            'criteria' => 'Comms',
-            'deleted' => 0,
-        ]);
-
-        ExamCriteriaAssessment::create([
-            'examid' => $this->practicalResult->examid,
-            'criteria_id' => $criteria->id,
-            'result' => ExamCriteriaAssessment::MOSTLY_COMPETENT,
-            'notes' => 'Same notes',
-        ]);
-
-        $noteCount = $this->studentAccount->notes()->count();
-
-        $result = $service->handle($this->practicalResult, [
-            'exam_result' => $this->practicalResult->result,
-            'reason' => 'No functional change',
-            'additional_comments' => $this->practicalResult->notes,
-            'criteria_updates' => [
-                $criteria->id => [
-                    'grade' => ExamCriteriaAssessment::MOSTLY_COMPETENT,
-                    'notes' => 'Same notes',
-                    'change_comments' => 'No changes made',
-                ],
-            ],
-        ], $this->actor);
-
-        $this->assertFalse($result);
-        $this->assertSame($noteCount, $this->studentAccount->notes()->count());
     }
 
     public function test_overriding_obs_exam_to_pass_adds_student_to_roster_if_in_division_state(): void
@@ -327,8 +319,11 @@ class OverrideExamReportServiceTest extends TestCase
         $this->assertTrue(Roster::where('account_id', $this->studentAccount->id)->exists());
     }
 
-    public function test_overriding_obs_exam_to_pass_does_not_add_student_to_roster_if_not_in_division_state(): void
+    public function test_overriding_does_not_add_student_to_roster_unless_obs_passed_in_division_state(): void
     {
+        $service = app(OverrideExamReportService::class);
+
+        // OBS overridden to pass, but the student is not in the division state.
         $obsBooking = ExamBooking::factory()->create([
             'taken' => 1,
             'finished' => ExamBooking::FINISHED_FLAG,
@@ -343,8 +338,6 @@ class OverrideExamReportServiceTest extends TestCase
             'exam' => 'OBS',
         ]);
 
-        $service = app(OverrideExamReportService::class);
-
         $service->handle($obsResult, [
             'exam_result' => ExamResultEnum::Pass->value,
             'reason' => 'Overridden to pass without division state',
@@ -353,16 +346,12 @@ class OverrideExamReportServiceTest extends TestCase
         ], $this->actor);
 
         $this->assertFalse(Roster::where('account_id', $this->studentAccount->id)->exists());
-    }
 
-    public function test_overriding_non_obs_exam_to_pass_does_not_add_student_to_roster(): void
-    {
         $state = State::findByCode('DIVISION');
         $this->studentAccount->states()->attach($state);
 
+        // A non-OBS exam overridden to pass.
         $this->practicalResult->update(['result' => ExamResultEnum::Fail->value]);
-
-        $service = app(OverrideExamReportService::class);
 
         $service->handle($this->practicalResult, [
             'exam_result' => ExamResultEnum::Pass->value,
@@ -372,33 +361,26 @@ class OverrideExamReportServiceTest extends TestCase
         ], $this->actor);
 
         $this->assertFalse(Roster::where('account_id', $this->studentAccount->id)->exists());
-    }
 
-    public function test_overriding_obs_exam_to_non_pass_does_not_add_student_to_roster(): void
-    {
-        $state = State::findByCode('DIVISION');
-        $this->studentAccount->states()->attach($state);
-
-        $obsBooking = ExamBooking::factory()->create([
+        // An OBS exam overridden to a non-pass result.
+        $passedObsBooking = ExamBooking::factory()->create([
             'taken' => 1,
             'finished' => ExamBooking::FINISHED_FLAG,
             'exam' => 'OBS',
             'student_id' => $this->studentMember->id,
         ]);
 
-        $obsResult = PracticalResult::factory()->create([
-            'examid' => $obsBooking->id,
+        $passedObsResult = PracticalResult::factory()->create([
+            'examid' => $passedObsBooking->id,
             'student_id' => $this->studentMember->id,
             'result' => ExamResultEnum::Pass->value,
             'exam' => 'OBS',
         ]);
 
-        $service = app(OverrideExamReportService::class);
-
-        $service->handle($obsResult, [
+        $service->handle($passedObsResult, [
             'exam_result' => ExamResultEnum::Fail->value,
             'reason' => 'Overridden to fail',
-            'additional_comments' => $obsResult->notes,
+            'additional_comments' => $passedObsResult->notes,
             'criteria_updates' => [],
         ], $this->actor);
 

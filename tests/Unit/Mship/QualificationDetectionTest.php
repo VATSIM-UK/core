@@ -10,31 +10,26 @@ use Tests\TestCase;
 class QualificationDetectionTest extends TestCase
 {
     #[Test]
-    public function it_handles_minus1_by_not_assigning_pilot_ratings()
+    public function it_parses_special_pilot_and_military_ratings()
     {
-        $qualifications = Qualification::parseVatsimPilotQualifications(-1);
+        // -1 assigns no pilot ratings
+        $this->assertEmpty(Qualification::parseVatsimPilotQualifications(-1));
 
-        $this->assertEmpty($qualifications);
-    }
+        // Flight instructor and examiner ratings
+        foreach (['FI', 'FE'] as $code) {
+            $qualification = Qualification::where('code', $code)->first();
 
-    #[Test]
-    public function it_handles_flight_instructor_rating()
-    {
-        $flightInstructorQualification = Qualification::where('code', 'FI')->first();
+            $qualifications = Qualification::parseVatsimPilotQualifications($qualification->vatsim);
 
-        $qualifications = Qualification::parseVatsimPilotQualifications($flightInstructorQualification->vatsim);
+            $this->assertTrue(collect($qualifications)->pluck('code')->contains($qualification->code));
+        }
 
-        $this->assertTrue(collect($qualifications)->pluck('code')->contains($flightInstructorQualification->code));
-    }
+        // Military pilot ratings: [Bitmask, Expected Code]
+        foreach ([[0, 'M0'], [1, 'M1'], [3, 'M2'], [7, 'M3'], [15, 'M4']] as [$networkBitmask, $expectedCode]) {
+            $qualifications = Qualification::parseVatsimMilitaryPilotQualifications($networkBitmask);
 
-    #[Test]
-    public function it_handles_flight_examiner_rating()
-    {
-        $flightExaminerQualification = Qualification::where('code', 'FE')->first();
-
-        $qualifications = Qualification::parseVatsimPilotQualifications($flightExaminerQualification->vatsim);
-
-        $this->assertTrue(collect($qualifications)->pluck('code')->contains($flightExaminerQualification->code));
+            $this->assertTrue(collect($qualifications)->pluck('code')->contains($expectedCode), "Bitmask {$networkBitmask} should map to {$expectedCode}");
+        }
     }
 
     #[DataProvider('pilotRatingsTestData')]

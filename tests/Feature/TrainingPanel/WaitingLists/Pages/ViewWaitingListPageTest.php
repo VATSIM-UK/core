@@ -9,41 +9,30 @@ use App\Models\Mship\Account;
 use App\Models\Mship\State;
 use App\Models\Training\WaitingList;
 use App\Models\Training\WaitingList\WaitingListFlag;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected function setUp(): void
     {
         parent::setUp();
 
-        Livewire::actingAs($this->panelUser);
-    }
-
-    public function test_one_relation_manager_tables_are_present()
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-
-        Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
-            ->assertStatus(200);
-    }
-
-    public function test_admin_user_cant_add_student_without_permission()
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-
         $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
         $this->panelUser->givePermissionTo('training.waiting-lists.access');
 
         Livewire::actingAs($this->panelUser);
+    }
+
+    public function test_view_only_user_cannot_add_students_or_flags_or_edit_settings()
+    {
+        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
+
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
-            ->assertDontSee('Add student');
+            ->assertSuccessful()
+            ->assertDontSee('Add student')
+            ->assertActionHidden('add_flag')
+            ->assertDontSee('Edit settings');
     }
 
     public function test_home_student_can_be_added()
@@ -52,12 +41,10 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         $accountToAdd = Account::factory()->create();
         $accountToAdd->addState(State::findByCode('DIVISION'));
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts.*');
 
-        Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
+            ->assertSuccessful()
             ->callAction('add_student', data: [
                 'account_id' => (string) $accountToAdd->id,
             ]);
@@ -68,49 +55,36 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         ]);
     }
 
-    public function test_student_cant_be_added_twice()
+    public function test_existing_or_non_home_student_cant_be_added()
     {
-        Livewire::actingAs($this->panelUser);
-
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $accountToAdd = Account::factory()->create();
-        $accountToAdd->addState(State::findByCode('DIVISION'));
 
-        $waitingList->addToWaitingList($accountToAdd, $this->panelUser);
+        $existingStudent = Account::factory()->create();
+        $existingStudent->addState(State::findByCode('DIVISION'));
+        $waitingList->addToWaitingList($existingStudent, $this->panelUser);
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
+        $nonHomeStudent = Account::factory()->create();
+        $nonHomeStudent->addState(State::findByCode('INTERNATIONAL'));
+
         $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts.*');
 
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => (string) $accountToAdd->id,
+                'account_id' => (string) $existingStudent->id,
             ])
             ->assertHasActionErrors(['account_id']);
-    }
 
-    public function test_non_home_student_cant_be_added()
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $accountToAdd = Account::factory()->create();
-        $accountToAdd->addState(State::findByCode('INTERNATIONAL'));
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-        $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts.*');
-
-        Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => (string) $accountToAdd->id,
+                'account_id' => (string) $nonHomeStudent->id,
             ])
             ->assertHasActionErrors(['account_id']);
 
-        $this->assertNotContains($accountToAdd->id, $waitingList->fresh()->waitingListAccounts->pluck('account_id'));
+        $this->assertNotContains($nonHomeStudent->id, $waitingList->fresh()->waitingListAccounts->pluck('account_id'));
 
         $this->assertDatabaseMissing('training_waiting_list_account', [
             'list_id' => $waitingList->id,
-            'account_id' => $accountToAdd->id,
+            'account_id' => $nonHomeStudent->id,
         ]);
     }
 
@@ -120,67 +94,47 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         $accountToAdd = Account::factory()->create();
         $accountToAdd->addState(State::findByCode('DIVISION'));
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts.*');
 
-        Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
+            ->assertSuccessful()
             ->mountAction('add_student')
             ->assertDontSee('Join date');
     }
 
-    public function test_admin_can_add_student_with_join_date_if_specified()
+    public function test_admin_can_add_student_with_or_without_join_date()
     {
         /** @var WaitingList $waitingList */
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $accountToAdd = Account::factory()->create();
-        $accountToAdd->addState(State::findByCode('DIVISION'));
+        $accountWithJoinDate = Account::factory()->create();
+        $accountWithJoinDate->addState(State::findByCode('DIVISION'));
+        $accountWithoutJoinDate = Account::factory()->create();
+        $accountWithoutJoinDate->addState(State::findByCode('DIVISION'));
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts.*');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts-admin.*');
 
-        Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
-                'account_id' => (string) $accountToAdd->id,
+                'account_id' => (string) $accountWithJoinDate->id,
                 'join_date' => '2020-01-01',
+            ])
+            ->callAction('add_student', data: [
+                'account_id' => (string) $accountWithoutJoinDate->id,
             ]);
 
-        $this->assertTrue($waitingList->includesAccount($accountToAdd->id));
+        $this->assertTrue($waitingList->includesAccount($accountWithJoinDate->id));
+        $this->assertTrue($waitingList->includesAccount($accountWithoutJoinDate->id));
 
         $this->assertDatabaseHas('training_waiting_list_account', [
             'list_id' => $waitingList->id,
-            'account_id' => $accountToAdd->id,
+            'account_id' => $accountWithJoinDate->id,
             'created_at' => '2020-01-01 00:00:00',
         ]);
-    }
-
-    public function test_admin_can_add_student_without_join_date()
-    {
-        /** @var WaitingList $waitingList */
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $accountToAdd = Account::factory()->create();
-        $accountToAdd->addState(State::findByCode('DIVISION'));
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-        $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts.*');
-        $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts-admin.*');
-
-        Livewire::actingAs($this->panelUser);
-        Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
-            ->callAction('add_student', data: [
-                'account_id' => (string) $accountToAdd->id,
-            ]);
-
-        $this->assertTrue($waitingList->includesAccount($accountToAdd->id));
 
         $this->assertDatabaseHas('training_waiting_list_account', [
             'list_id' => $waitingList->id,
-            'account_id' => $accountToAdd->id,
+            'account_id' => $accountWithoutJoinDate->id,
             'created_at' => $this->knownDate,
         ]);
     }
@@ -192,12 +146,9 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         $accountToAdd = Account::factory()->create();
         $accountToAdd->addState(State::findByCode('DIVISION'));
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts.*');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-accounts-admin.*');
 
-        Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_student', data: [
                 'account_id' => (string) $accountToAdd->id,
@@ -213,24 +164,34 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         ]);
     }
 
-    public function test_admin_can_add_manual_flag_to_waiting_list()
+    public function test_admin_can_add_manual_flag_with_or_without_linked_endorsement()
     {
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
+        $positionGroup = factory(PositionGroup::class)->create();
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-flags.*');
 
-        Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
             ->callAction('add_flag', data: [
                 'name' => 'My Test Flag',
-            ]);
+            ])
+            ->assertHasNoActionErrors()
+            ->callAction('add_flag', data: [
+                'name' => 'My Linked Flag',
+                'position_group_id' => $positionGroup->id,
+            ])
+            ->assertHasNoActionErrors();
 
         $this->assertDatabaseHas('training_waiting_list_flags', [
             'list_id' => $waitingList->id,
             'name' => 'My Test Flag',
             'position_group_id' => null,
+        ]);
+
+        $this->assertDatabaseHas('training_waiting_list_flags', [
+            'list_id' => $waitingList->id,
+            'name' => 'My Linked Flag',
+            'position_group_id' => $positionGroup->id,
         ]);
     }
 
@@ -238,8 +199,6 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
     {
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.add-flags.*');
 
         $flag = WaitingListFlag::factory()->create([
@@ -248,7 +207,6 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         ]);
         $waitingList->addFlag($flag);
 
-        Livewire::actingAs($this->panelUser);
         Livewire::test(ViewWaitingList::class, ['record' => $waitingList->fresh()->id])
             ->callAction('add_flag', data: [
                 'name' => 'test',
@@ -256,95 +214,19 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
             ->assertHasActionErrors(['name']);
     }
 
-    public function test_admin_can_create_flag_with_linked_endorsement()
+    public function test_view_only_user_can_view_but_not_edit_or_remove_account_in_waiting_list()
     {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $positionGroup = factory(PositionGroup::class)->create();
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-        $this->panelUser->givePermissionTo('training.waiting-lists.add-flags.*');
-
-        Livewire::actingAs($this->panelUser);
-        Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
-            ->callAction('add_flag', data: [
-                'name' => 'My Test Flag',
-                'position_group_id' => $positionGroup->id,
-            ])
-            ->assertHasNoActionErrors();
-
-        $this->assertDatabaseHas('training_waiting_list_flags', [
-            'list_id' => $waitingList->id,
-            'name' => 'My Test Flag',
-            'position_group_id' => $positionGroup->id,
-        ]);
-    }
-
-    public function test_flag_cannot_be_added_without_permission()
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-
-        Livewire::actingAs($this->panelUser);
-        Livewire::test(ViewWaitingList::class, ['record' => $waitingList->id])
-            ->assertActionHidden('add_flag');
-    }
-
-    public function test_can_view_account_in_waiting_list()
-    {
-        Livewire::actingAs($this->panelUser);
-
         /** @var WaitingList $waitingList */
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
         $account = Account::factory()->create();
         $account->addState(State::findByCode('DIVISION'));
-        $waitingList->addToWaitingList($account, $this->panelUser);
+        $waitingListAccount = $waitingList->addToWaitingList($account, $this->panelUser);
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-
-        Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList, 'pageClass' => ViewWaitingList::class])
-            ->assertCanSeeTableRecords([$waitingList->waitingListAccounts()->first()])
-            ->assertTableActionVisible('view', record: $waitingList->waitingListAccounts()->first());
-    }
-
-    public function test_cannot_edit_account_in_waiting_list_without_permission()
-    {
-        Livewire::actingAs($this->panelUser);
-
-        /** @var WaitingList $waitingList */
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $waitingList->addToWaitingList($account, $this->panelUser);
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-
-        Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList, 'pageClass' => ViewWaitingList::class])
-            ->assertCanSeeTableRecords([$waitingList->waitingListAccounts->first()])
-            ->assertTableActionHidden('edit', record: $waitingList->waitingListAccounts->first());
-    }
-
-    public function test_can_open_edit_action_with_permission()
-    {
-        Livewire::actingAs($this->panelUser);
-
-        /** @var WaitingList $waitingList */
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $waitingList->addToWaitingList($account, $this->panelUser);
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-        $this->panelUser->givePermissionTo('training.waiting-lists.update-accounts.*');
-
-        Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList, 'pageClass' => ViewWaitingList::class])
-            ->assertCanSeeTableRecords([$waitingList->waitingListAccounts->first()])
-            ->assertTableActionVisible('edit', record: $waitingList->waitingListAccounts->first());
+        Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList->refresh(), 'pageClass' => ViewWaitingList::class])
+            ->assertCanSeeTableRecords([$waitingListAccount])
+            ->assertTableActionVisible('view', record: $waitingListAccount)
+            ->assertTableActionHidden('edit', record: $waitingListAccount)
+            ->assertTableActionHidden('detachWithReason', record: $waitingListAccount);
     }
 
     public function test_notes_can_be_added_to_waiting_list_account()
@@ -354,12 +236,11 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         $account->addState(State::findByCode('DIVISION'));
         $waitingList->addToWaitingList($account, $this->panelUser);
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.update-accounts.*');
 
         Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList->refresh(), 'pageClass' => ViewWaitingList::class])
             ->assertCanSeeTableRecords([$waitingList->waitingListAccounts->first()])
+            ->assertTableActionVisible('edit', record: $waitingList->waitingListAccounts->first())
             ->mountTableAction('edit', record: $waitingList->waitingListAccounts->first())
             ->setTableActionData(['notes' => 'test'])
             ->callMountedTableAction()
@@ -373,8 +254,9 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         ]);
     }
 
-    public function test_can_modify_manual_flag_to_true()
+    public function test_can_modify_manual_flag_to_true_and_back_to_false()
     {
+        /** @var WaitingList $waitingList */
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
         $account = Account::factory()->create();
         $account->addState(State::findByCode('DIVISION'));
@@ -384,8 +266,6 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         ]);
         $waitingList->addToWaitingList($account, $this->panelUser);
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
         $this->panelUser->givePermissionTo('training.waiting-lists.update-accounts.*');
 
         $waitingListAccount = $waitingList->waitingListAccounts->first();
@@ -402,30 +282,6 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
             'flag_id' => $manualFlag->id,
             'marked_at' => now(),
         ]);
-    }
-
-    public function test_can_modify_manual_flag_to_false()
-    {
-        /** @var WaitingList $waitingList */
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $manualFlag = WaitingListFlag::factory()->create([
-            'list_id' => $waitingList->id,
-            'name' => 'Test Manual Flag',
-        ]);
-        $waitingListAccount = $waitingList->addToWaitingList($account, $this->panelUser);
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-        $this->panelUser->givePermissionTo('training.waiting-lists.update-accounts.*');
-
-        // set flag to true
-        $waitingListAccount->flags()->sync($manualFlag->id, [
-            'marked_at' => now(),
-        ]);
-
-        $waitingListAccount = $waitingList->waitingListAccounts->first();
 
         Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList->refresh(), 'pageClass' => ViewWaitingList::class])
             ->assertCanSeeTableRecords([$waitingListAccount])
@@ -444,93 +300,50 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
         ]);
     }
 
-    public function test_account_can_be_removed()
+    public function test_account_can_be_removed_with_standard_or_other_reason()
     {
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $waitingList->addToWaitingList($account, $this->panelUser);
+        $requestAccount = Account::factory()->create();
+        $requestAccount->addState(State::findByCode('DIVISION'));
+        $otherAccount = Account::factory()->create();
+        $otherAccount->addState(State::findByCode('DIVISION'));
+        $requestWaitingListAccount = $waitingList->addToWaitingList($requestAccount, $this->panelUser);
+        $otherWaitingListAccount = $waitingList->addToWaitingList($otherAccount, $this->panelUser);
 
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
         $this->panelUser->givePermissionTo('training.waiting-lists.remove-accounts.*');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
 
-        $removal_type = WaitingList\RemovalReason::Request->value;
+        $requestType = WaitingList\RemovalReason::Request->value;
+        $otherType = WaitingList\RemovalReason::Other->value;
+        $otherReason = 'for testing';
 
         Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList->refresh(), 'pageClass' => ViewWaitingList::class])
-            ->assertCanSeeTableRecords([$waitingList->waitingListAccounts->first()])
-            ->assertTableActionVisible('detachWithReason', record: $waitingList->waitingListAccounts->first())
-            ->mountTableAction('detachWithReason', record: $waitingList->waitingListAccounts->first())
-            ->setTableActionData(['reason_type' => $removal_type])
+            ->assertCanSeeTableRecords([$requestWaitingListAccount, $otherWaitingListAccount])
+            ->assertTableActionVisible('detachWithReason', record: $requestWaitingListAccount)
+            ->mountTableAction('detachWithReason', record: $requestWaitingListAccount)
+            ->setTableActionData(['reason_type' => $requestType])
+            ->callMountedTableAction()
+            ->assertHasNoTableActionErrors()
+            ->mountTableAction('detachWithReason', record: $otherWaitingListAccount)
+            ->setTableActionData(['reason_type' => $otherType, 'custom_reason' => $otherReason])
             ->callMountedTableAction()
             ->assertHasNoTableActionErrors();
 
         $this->assertDatabaseHas('training_waiting_list_account', [
             'list_id' => $waitingList->id,
-            'account_id' => $account->id,
+            'account_id' => $requestAccount->id,
             'deleted_at' => now(),
             'removed_by' => $this->panelUser->id,
-            'removal_type' => $removal_type,
+            'removal_type' => $requestType,
         ]);
-    }
-
-    public function test_account_cannot_be_removed_without_permission()
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $waitingList->addToWaitingList($account, $this->panelUser);
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-
-        Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList->refresh(), 'pageClass' => ViewWaitingList::class])
-            ->assertCanSeeTableRecords([$waitingList->waitingListAccounts->first()])
-            ->assertTableActionHidden('detachWithReason', record: $waitingList->waitingListAccounts->first());
-    }
-
-    public function test_account_can_be_removed_with_other_reason()
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $waitingList->addToWaitingList($account, $this->panelUser);
-
-        $this->panelUser->givePermissionTo('training.waiting-lists.view.atc');
-        $this->panelUser->givePermissionTo('training.waiting-lists.remove-accounts.*');
-        $this->panelUser->givePermissionTo('training.waiting-lists.access');
-
-        $removal_type = WaitingList\RemovalReason::Other->value;
-        $other_reason = 'for testing';
-
-        Livewire::test(AccountsRelationManager::class, ['ownerRecord' => $waitingList->refresh(), 'pageClass' => ViewWaitingList::class])
-            ->assertCanSeeTableRecords([$waitingList->waitingListAccounts->first()])
-            ->mountTableAction('detachWithReason', record: $waitingList->waitingListAccounts->first())
-            ->setTableActionData(['reason_type' => $removal_type, 'custom_reason' => $other_reason])
-            ->callMountedTableAction()
-            ->assertHasNoTableActionErrors();
 
         $this->assertDatabaseHas('training_waiting_list_account', [
             'list_id' => $waitingList->id,
-            'account_id' => $account->id,
+            'account_id' => $otherAccount->id,
             'deleted_at' => now(),
             'removed_by' => $this->panelUser->id,
-            'removal_type' => $removal_type,
-            'removal_comment' => $other_reason,
+            'removal_type' => $otherType,
+            'removal_comment' => $otherReason,
         ]);
-    }
-
-    public function test_cannot_see_edit_button_when_not_admin()
-    {
-        $userWithoutPermission = Account::factory()->create();
-
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-
-        $userWithoutPermission->givePermissionTo('training.waiting-lists.view.atc');
-        $userWithoutPermission->givePermissionTo('training.waiting-lists.access');
-
-        Livewire::actingAs($userWithoutPermission)->test(ViewWaitingList::class, ['record' => $waitingList->id])
-            ->assertDontSee('Edit settings');
     }
 
     public function test_can_see_edit_button_when_admin()
@@ -546,31 +359,24 @@ class ViewWaitingListPageTest extends BaseTrainingPanelTestCase
             ->assertSee('Edit settings');
     }
 
-    public function test_user_with_delete_atc_permission_can_delete_atc_waiting_list()
+    public function test_delete_atc_permission_only_allows_deleting_atc_waiting_lists()
     {
         $userWithPermission = Account::factory()->create();
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
+        $atcWaitingList = WaitingList::factory()->create(['department' => 'atc']);
+        $pilotWaitingList = WaitingList::factory()->create(['department' => 'pilot']);
 
         $userWithPermission->givePermissionTo('training.waiting-lists.access');
         $userWithPermission->givePermissionTo('training.waiting-lists.view.atc');
+        // Allows the pilot list page to render, so the missing delete action is meaningful.
+        $userWithPermission->givePermissionTo('training.waiting-lists.view.pilot');
         $userWithPermission->givePermissionTo('training.waiting-lists.admin.atc');
         $userWithPermission->givePermissionTo('training.waiting-lists.delete.atc');
 
-        Livewire::actingAs($userWithPermission)->test(ViewWaitingList::class, ['record' => $waitingList->id])
+        Livewire::actingAs($userWithPermission)->test(ViewWaitingList::class, ['record' => $atcWaitingList->id])
             ->assertSee('Delete Waiting List');
-    }
 
-    public function test_user_with_delete_atc_permission_cannot_delete_pilot_waiting_list()
-    {
-        $userWithPermission = Account::factory()->create();
-        $waitingList = WaitingList::factory()->create(['department' => 'pilot']);
-
-        $userWithPermission->givePermissionTo('training.waiting-lists.access');
-        $userWithPermission->givePermissionTo('training.waiting-lists.view.atc');
-        $userWithPermission->givePermissionTo('training.waiting-lists.admin.atc');
-        $userWithPermission->givePermissionTo('training.waiting-lists.delete.atc');
-
-        Livewire::actingAs($this->panelUser)->test(ViewWaitingList::class, ['record' => $waitingList->id])
+        Livewire::actingAs($userWithPermission)->test(ViewWaitingList::class, ['record' => $pilotWaitingList->id])
+            ->assertSuccessful()
             ->assertDontSee('Delete Waiting List');
     }
 }

@@ -8,7 +8,7 @@ use App\Services\IcsService;
 use App\Support\Calendar\IcsEvent;
 use Carbon\Carbon;
 use PHPUnit\Framework\Attributes\Test;
-use Tests\TestCase;
+use PHPUnit\Framework\TestCase;
 
 class IcsCalendarFeedTest extends TestCase
 {

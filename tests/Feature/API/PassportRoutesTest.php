@@ -18,8 +18,13 @@ class PassportRoutesTest extends TestCase
     }
 
     #[Test]
-    public function members_cannot_create_oauth_clients()
+    public function client_and_token_management_endpoints_are_not_reachable()
     {
+        // Guests
+        $this->getJson('/oauth/clients')->assertNotFound();
+        $this->postJson('/oauth/clients', ['name' => 'Rogue'])->assertNotFound();
+
+        // Members
         $this->actingAs($this->user)
             ->postJson('/oauth/clients', [
                 'name' => 'VATSIM UK Helpdesk',
@@ -28,19 +33,11 @@ class PassportRoutesTest extends TestCase
             ->assertNotFound();
 
         $this->assertDatabaseMissing('oauth_clients', ['name' => 'VATSIM UK Helpdesk']);
-    }
 
-    #[Test]
-    public function members_cannot_list_oauth_clients()
-    {
         $this->actingAs($this->user)
             ->getJson('/oauth/clients')
             ->assertNotFound();
-    }
 
-    #[Test]
-    public function members_cannot_manage_personal_access_tokens()
-    {
         $this->actingAs($this->user)
             ->postJson('/oauth/personal-access-tokens', ['name' => 'Token', 'scopes' => []])
             ->assertNotFound();
@@ -48,34 +45,18 @@ class PassportRoutesTest extends TestCase
         $this->actingAs($this->user)
             ->getJson('/oauth/personal-access-tokens')
             ->assertNotFound();
-    }
 
-    #[Test]
-    public function members_cannot_list_authorized_access_tokens()
-    {
         $this->actingAs($this->user)
             ->getJson('/oauth/tokens')
             ->assertNotFound();
     }
 
     #[Test]
-    public function guests_cannot_reach_client_management_endpoints()
-    {
-        $this->getJson('/oauth/clients')->assertNotFound();
-        $this->postJson('/oauth/clients', ['name' => 'Rogue'])->assertNotFound();
-    }
-
-    #[Test]
-    public function the_authorization_endpoint_is_registered()
+    public function the_authorization_and_token_endpoints_are_registered()
     {
         $this->assertTrue(Route::has('passport.authorizations.authorize'));
         $this->assertTrue(Route::has('passport.authorizations.approve'));
         $this->assertTrue(Route::has('passport.authorizations.deny'));
-    }
-
-    #[Test]
-    public function the_token_endpoints_are_registered()
-    {
         $this->assertTrue(Route::has('passport.token'));
         $this->assertTrue(Route::has('passport.token.refresh'));
 

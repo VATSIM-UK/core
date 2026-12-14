@@ -5,14 +5,11 @@ namespace Tests\Unit\Events;
 use App\Models\Events\Event;
 use App\Repositories\Events\EventRepository;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Tests\TestCase;
 
 class EventRepositoryTest extends TestCase
 {
-    use RefreshDatabase;
-
     private EventRepository $repository;
 
     protected function setUp(): void
@@ -24,17 +21,15 @@ class EventRepositoryTest extends TestCase
 
     public function test_get_next_event_returns_soonest_published_upcoming_event(): void
     {
+        // Drafts are excluded
+        Event::factory()->create(['start' => now()->addHours(2), 'end' => now()->addHours(4), 'published_at' => null]);
+
+        $this->assertNull($this->repository->getNextEvent());
+
         $sooner = Event::factory()->create(['start' => now()->addDay()->startOfHour(), 'end' => now()->addDay()->startOfHour()->addHours(2), 'published_at' => now()]);
         Event::factory()->create(['start' => now()->addDays(3)->startOfHour(), 'end' => now()->addDays(3)->startOfHour()->addHours(2), 'published_at' => now()]);
 
         $this->assertEquals($sooner->id, $this->repository->getNextEvent()->id);
-    }
-
-    public function test_get_next_event_excludes_drafts(): void
-    {
-        Event::factory()->create(['start' => now()->addDay()->startOfHour(), 'end' => now()->addDay()->startOfHour()->addHours(2), 'published_at' => null]);
-
-        $this->assertNull($this->repository->getNextEvent());
     }
 
     public function test_get_todays_events_returns_only_published_events_today(): void
@@ -80,6 +75,7 @@ class EventRepositoryTest extends TestCase
 
     public function test_get_upcoming_returns_published_events_not_yet_ended_soonest_first(): void
     {
+        $inProgress = Event::factory()->create(['start' => now()->subHour(), 'end' => now()->addHour(), 'published_at' => now()]);
         $soon = Event::factory()->create(['start' => now()->addDay(), 'end' => now()->addDay()->addHours(2), 'published_at' => now()]);
         $later = Event::factory()->create(['start' => now()->addDays(3), 'end' => now()->addDays(3)->addHours(2), 'published_at' => now()]);
         Event::factory()->create(['start' => now()->subDays(2), 'end' => now()->subDay(), 'published_at' => now()]); // past
@@ -87,14 +83,7 @@ class EventRepositoryTest extends TestCase
 
         $upcoming = $this->repository->getUpcoming();
 
-        $this->assertSame([$soon->id, $later->id], $upcoming->pluck('id')->all());
-    }
-
-    public function test_get_upcoming_includes_an_event_happening_right_now(): void
-    {
-        $inProgress = Event::factory()->create(['start' => now()->subHour(), 'end' => now()->addHour(), 'published_at' => now()]);
-
-        $this->assertSame([$inProgress->id], $this->repository->getUpcoming()->pluck('id')->all());
+        $this->assertSame([$inProgress->id, $soon->id, $later->id], $upcoming->pluck('id')->all());
     }
 
     public function test_get_past_returns_published_ended_events_most_recent_first(): void
@@ -111,7 +100,7 @@ class EventRepositoryTest extends TestCase
 
     public function test_get_past_paginates_results_and_reports_the_total(): void
     {
-        foreach (range(1, 15) as $i) {
+        foreach (range(1, 3) as $i) {
             Event::factory()->create([
                 'start' => now()->subDays($i + 1),
                 'end' => now()->subDays($i),
@@ -119,10 +108,10 @@ class EventRepositoryTest extends TestCase
             ]);
         }
 
-        $past = $this->repository->getPast(10);
+        $past = $this->repository->getPast(2);
 
         $this->assertInstanceOf(LengthAwarePaginator::class, $past);
-        $this->assertCount(10, $past);
-        $this->assertSame(15, $past->total());
+        $this->assertCount(2, $past);
+        $this->assertSame(3, $past->total());
     }
 }

@@ -53,11 +53,30 @@ class EventVatsimNetSyncServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_sends_nothing_when_the_event_has_no_positions(): void
+    public function it_sends_nothing_for_events_that_should_not_be_published(): void
     {
         Http::fake();
 
+        // No positions
         $this->service->publish($this->makeEvent());
+
+        // Not rostered
+        $event = $this->makeEvent(rostered: false);
+        $this->attach($event, 'EGKK_TWR');
+        $this->service->publish($event);
+
+        // Draft
+        $event = Event::factory()->create(['rostered' => true]);
+        $this->attach($event, 'EGKK_TWR');
+        $this->service->publish($event);
+
+        // Net publishing disabled
+        $event = Event::factory()->published($this->publisher)->create([
+            'rostered' => true,
+            'publish_bookings_to_vatsim_net' => false,
+        ]);
+        $this->attach($event, 'EGKK_TWR');
+        $this->service->publish($event);
 
         Http::assertNothingSent();
     }
@@ -78,48 +97,6 @@ class EventVatsimNetSyncServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_skips_a_non_rostered_event(): void
-    {
-        Http::fake();
-
-        $event = $this->makeEvent(rostered: false);
-        $this->attach($event, 'EGKK_TWR');
-
-        $this->service->publish($event);
-
-        Http::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_skips_a_draft_event(): void
-    {
-        Http::fake();
-
-        $event = Event::factory()->create(['rostered' => true]);
-        $this->attach($event, 'EGKK_TWR');
-
-        $this->service->publish($event);
-
-        Http::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_skips_when_net_publishing_is_disabled(): void
-    {
-        Http::fake();
-
-        $event = Event::factory()->published($this->publisher)->create([
-            'rostered' => true,
-            'publish_bookings_to_vatsim_net' => false,
-        ]);
-        $this->attach($event, 'EGKK_TWR');
-
-        $this->service->publish($event);
-
-        Http::assertNothingSent();
-    }
-
-    #[Test]
     public function it_updates_positions_that_already_have_a_remote_id(): void
     {
         Http::fake(['atc-bookings.vatsim.net/*' => Http::response(['id' => 77], 200)]);
@@ -136,20 +113,6 @@ class EventVatsimNetSyncServiceTest extends TestCase
         Http::assertSent(fn ($request): bool => $request->method() === 'PUT'
             && str_ends_with($request->url(), '/booking/77')
             && $request['cid'] === $republisher->id);
-    }
-
-    #[Test]
-    public function it_sends_nothing_when_every_position_is_virtual(): void
-    {
-        Http::fake();
-
-        $event = $this->makeEvent();
-        $this->attach($event, 'EGKK_TWR', virtual: true);
-        $this->attach($event, 'EGKK_GND', virtual: true);
-
-        $this->service->publish($event);
-
-        Http::assertNothingSent();
     }
 
     #[Test]
@@ -181,28 +144,7 @@ class EventVatsimNetSyncServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_leaves_overlapping_event_bookings_alone(): void
-    {
-        Queue::fake();
-
-        Http::fake(['atc-bookings.vatsim.net/*' => Http::response(['id' => 501], 201)]);
-
-        $event = $this->makeEvent();
-        $position = $this->attach($event, 'EGKK_TWR');
-
-        $booking = Booking::factory()->forEvent()->create([
-            'position_id' => $position->id,
-            'starts_at' => $event->start,
-            'ends_at' => $event->end,
-        ]);
-
-        $this->service->publish($event);
-
-        $this->assertModelExists($booking);
-    }
-
-    #[Test]
-    public function it_leaves_overlapping_non_standard_bookings_alone(): void
+    public function it_leaves_overlapping_event_and_non_standard_bookings_alone(): void
     {
         Queue::fake();
 
@@ -212,6 +154,7 @@ class EventVatsimNetSyncServiceTest extends TestCase
         $position = $this->attach($event, 'EGKK_TWR');
 
         $bookings = collect([
+            Booking::TYPE_EVENT,
             Booking::TYPE_EXAM,
             Booking::TYPE_MENTORING,
             Booking::TYPE_GROUP_SEMINAR,

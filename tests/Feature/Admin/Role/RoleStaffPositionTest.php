@@ -15,10 +15,11 @@ use Tests\Feature\Admin\BaseAdminTestCase;
 class RoleStaffPositionTest extends BaseAdminTestCase
 {
     #[Test]
-    public function it_requires_department_and_job_title_together(): void
+    public function it_validates_creates_updates_and_clears_the_staff_position(): void
     {
-        $this->actingAsAdminUser(['role.view.*', 'role.create']);
+        $this->actingAsAdminUser(['role.view.*', 'role.create', 'role.edit.*']);
 
+        // Department and job title are required together.
         Livewire::test(CreateRole::class)
             ->fillForm([
                 'name' => 'Incomplete Staff Role',
@@ -27,19 +28,7 @@ class RoleStaffPositionTest extends BaseAdminTestCase
                 'staff_job_title' => null,
             ])
             ->call('create')
-            ->assertHasFormErrors(['staff_job_title' => 'required_with']);
-
-        $this->assertDatabaseMissing('mship_role', [
-            'name' => 'Incomplete Staff Role',
-        ]);
-    }
-
-    #[Test]
-    public function it_creates_updates_and_clears_the_staff_position(): void
-    {
-        $this->actingAsAdminUser(['role.view.*', 'role.create', 'role.edit.*']);
-
-        Livewire::test(CreateRole::class)
+            ->assertHasFormErrors(['staff_job_title' => 'required_with'])
             ->fillForm([
                 'name' => 'Staff Position Role',
                 'guard_name' => 'web',
@@ -50,6 +39,10 @@ class RoleStaffPositionTest extends BaseAdminTestCase
             ])
             ->call('create')
             ->assertHasNoFormErrors();
+
+        $this->assertDatabaseMissing('mship_role', [
+            'name' => 'Incomplete Staff Role',
+        ]);
 
         $role = Role::query()->where('name', 'Staff Position Role')->firstOrFail();
 

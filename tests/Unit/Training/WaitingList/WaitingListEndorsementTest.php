@@ -24,7 +24,7 @@ class WaitingListEndorsementTest extends TestCase
     }
 
     #[Test]
-    public function it_prevents_adding_account_without_required_endorsement()
+    public function it_only_allows_adding_accounts_with_the_required_endorsement()
     {
         $positionGroup = PositionGroup::factory()->create();
 
@@ -32,26 +32,20 @@ class WaitingListEndorsementTest extends TestCase
 
         $account = Account::factory()->create();
 
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage("Cannot add account to waiting list '{$this->waitingList->name}' as they do not have the endorsement: {$positionGroup->name}.");
+        $this->assertThrows(
+            fn () => $this->waitingList->addToWaitingList($account, $this->privacc),
+            InvalidArgumentException::class,
+            "Cannot add account to waiting list '{$this->waitingList->name}' as they do not have the endorsement: {$positionGroup->name}.",
+        );
 
-        $this->waitingList->addToWaitingList($account, $this->privacc);
-    }
+        $this->assertFalse($this->waitingList->includesAccount($account));
 
-    #[Test]
-    public function it_allows_adding_account_with_required_endorsement()
-    {
-        $positionGroup = PositionGroup::factory()->create();
-
-        $this->waitingList->update(['required_endorsement_id' => $positionGroup->id]);
-
-        $account = Account::factory()->create();
         $account->endorsements()->create([
             'endorsable_type' => PositionGroup::class,
             'endorsable_id' => $positionGroup->id,
         ]);
 
-        $this->waitingList->addToWaitingList($account, $this->privacc);
+        $this->waitingList->addToWaitingList($account->fresh(), $this->privacc);
 
         $this->assertTrue($this->waitingList->includesAccount($account));
     }

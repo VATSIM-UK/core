@@ -43,18 +43,4 @@ class WaitingListAuditLogTest extends TestCase
 
         (new LogAccountAdded)->handle($event);
     }
-
-    /**
-     * NOTE: WaitingListEventSubscriber (promoted/demoted/status-change) is not
-     * registered anywhere in the app (see EventServiceProvider), so those
-     * waiting-list transitions are NOT currently written to the audit log.
-     * This is tracked as a FIXME on the subscriber itself and is out of scope
-     * for this change - no test is written against it because there is no
-     * live code path to assert against.
-     */
-    #[Test]
-    public function status_change_events_are_not_audited_due_to_unregistered_subscriber()
-    {
-        $this->markTestSkipped('Documented gap: see FIXME in WaitingListEventSubscriber.php');
-    }
 }

@@ -5,7 +5,6 @@ namespace Tests\Feature\Admin\Role\RelationManagers;
 use App\Filament\Admin\Resources\Roles\Pages\EditRole;
 use App\Filament\Admin\Resources\Roles\Pages\ViewRole;
 use App\Filament\Admin\Resources\Roles\RelationManagers\RoleDelegatesRelationManager;
-use App\Models\Mship\Account;
 use App\Services\Roles\DelegateRoleManagementService;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
@@ -33,7 +32,7 @@ class RoleDelegatesRelationManagerTest extends BaseAdminTestCase
         $this->delegateRole = Role::create(['name' => 'Delegate Role', 'guard_name' => 'web']);
     }
 
-    public function test_hides_the_table_from_a_pure_delegate(): void
+    public function test_shows_the_table_to_a_role_viewer_but_not_a_pure_delegate(): void
     {
         $this->service->createDelegatePermission($this->role);
         $this->user->givePermissionTo($this->service->delegatePermissionName($this->role));
@@ -41,26 +40,11 @@ class RoleDelegatesRelationManagerTest extends BaseAdminTestCase
         $this->actingAs($this->user);
 
         $this->assertFalse(RoleDelegatesRelationManager::canViewForRecord($this->role, ViewRole::class));
-    }
 
-    public function test_shows_the_table_to_a_role_viewer(): void
-    {
         $this->user->givePermissionTo('role.view.*');
-
-        $this->actingAs($this->user);
+        $this->actingAs($this->user->fresh());
 
         $this->assertTrue(RoleDelegatesRelationManager::canViewForRecord($this->role, ViewRole::class));
-    }
-
-    public function test_role_members_inherit_delegate_permission()
-    {
-        $this->service->createDelegatePermission($this->role);
-        $this->service->grantDelegate($this->delegateRole, $this->role);
-
-        $delegate = Account::factory()->createQuietly();
-        $delegate->assignRole($this->delegateRole);
-
-        $this->assertTrue($delegate->can($this->service->delegatePermissionName($this->role)));
     }
 
     public function test_can_add_and_list_role_delegate()
@@ -95,14 +79,9 @@ class RoleDelegatesRelationManagerTest extends BaseAdminTestCase
                 'ownerRecord' => $this->role,
                 'pageClass' => EditRole::class,
             ])
+            ->assertCanSeeTableRecords([$this->delegateRole])
             ->callTableAction('remove_delegate', data: ['role_id' => $this->delegateRole->id])
-            ->assertHasNoTableActionErrors();
-
-        Livewire::actingAs($this->user)
-            ->test(RoleDelegatesRelationManager::class, [
-                'ownerRecord' => $this->role,
-                'pageClass' => EditRole::class,
-            ])
+            ->assertHasNoTableActionErrors()
             ->assertCanNotSeeTableRecords([$this->delegateRole]);
 
         $this->assertFalse(

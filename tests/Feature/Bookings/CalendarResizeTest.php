@@ -46,35 +46,31 @@ class CalendarResizeTest extends TestCase
     }
 
     #[Test]
-    public function it_extends_the_end_of_a_booking(): void
+    public function it_extends_the_end_moves_the_start_earlier_and_extends_to_midnight(): void
     {
         $this->resize('10:00', '13:30')->assertNotDispatched('booking-resize-failed');
 
         $this->assertTrue($this->booking->fresh()->ends_at->eq($this->day->copy()->setTime(13, 30)));
-    }
 
-    #[Test]
-    public function it_moves_the_start_of_a_booking_earlier(): void
-    {
-        $this->resize('08:45', '12:00')->assertNotDispatched('booking-resize-failed');
+        $this->resize('08:45', '13:30')->assertNotDispatched('booking-resize-failed');
 
         $this->assertTrue($this->booking->fresh()->starts_at->eq($this->day->copy()->setTime(8, 45)));
-    }
 
-    #[Test]
-    public function it_extends_a_booking_to_midnight(): void
-    {
         Livewire::actingAs($this->member)
             ->test(Calendar::class)
-            ->call('resizeBooking', $this->booking->id, $this->localTime('10:00'), $this->day->copy()->addDay()->format('Y-m-d').'T00:00')
+            ->call('resizeBooking', $this->booking->id, $this->localTime('08:45'), $this->day->copy()->addDay()->format('Y-m-d').'T00:00')
             ->assertNotDispatched('booking-resize-failed');
 
         $this->assertTrue($this->booking->fresh()->ends_at->eq($this->day->copy()->addDay()));
     }
 
     #[Test]
-    public function it_does_not_resize_another_members_booking(): void
+    public function it_does_not_resize_for_guests_or_another_member(): void
     {
+        Livewire::test(Calendar::class)
+            ->call('resizeBooking', $this->booking->id, $this->localTime('10:00'), $this->localTime('14:00'))
+            ->assertDispatched('booking-resize-failed');
+
         Livewire::actingAs(Account::factory()->create())
             ->test(Calendar::class)
             ->call('resizeBooking', $this->booking->id, $this->localTime('10:00'), $this->localTime('14:00'))
@@ -84,27 +80,14 @@ class CalendarResizeTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_resize_for_guests(): void
-    {
-        Livewire::test(Calendar::class)
-            ->call('resizeBooking', $this->booking->id, $this->localTime('10:00'), $this->localTime('14:00'))
-            ->assertDispatched('booking-resize-failed');
-    }
-
-    #[Test]
-    public function it_does_not_move_the_start_of_a_booking_that_has_started(): void
+    public function it_only_extends_the_end_of_a_running_booking(): void
     {
         Carbon::setTestNow($this->day->copy()->setTime(10, 30));
 
         $this->resize('09:30', '12:00')
             ->assertDispatched('booking-resize-failed', message: 'You cannot move the start of a booking that has already started.');
-    }
 
-    #[Test]
-    public function it_extends_the_end_of_a_running_booking_without_the_member_being_online(): void
-    {
-        Carbon::setTestNow($this->day->copy()->setTime(10, 30));
-
+        // The member does not need to be online to extend the end.
         $this->resize('10:00', '13:00')->assertNotDispatched('booking-resize-failed');
 
         $this->assertTrue($this->booking->fresh()->ends_at->eq($this->day->copy()->setTime(13, 0)));
@@ -129,15 +112,11 @@ class CalendarResizeTest extends TestCase
     }
 
     #[Test]
-    public function it_rejects_times_off_fifteen_minute_boundaries(): void
+    public function it_rejects_times_off_fifteen_minute_boundaries_and_overlaps(): void
     {
         $this->resize('10:00', '12:10')
             ->assertDispatched('booking-resize-failed', message: 'Start and end times must be on 15-minute boundaries.');
-    }
 
-    #[Test]
-    public function it_rejects_an_overlap_with_another_booking_on_the_position(): void
-    {
         Booking::factory()->create([
             'position_id' => $this->booking->position_id,
             'starts_at' => $this->day->copy()->setTime(12, 0),

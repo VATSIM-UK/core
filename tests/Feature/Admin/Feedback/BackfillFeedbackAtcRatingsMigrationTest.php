@@ -8,9 +8,14 @@ use App\Models\Mship\Feedback\Form;
 use App\Models\Mship\Qualification;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
+/**
+ * Covers a one-off migration: CI only runs the `migration` group when a change touches database/.
+ */
+#[Group('migration')]
 class BackfillFeedbackAtcRatingsMigrationTest extends TestCase
 {
     use DatabaseTransactions;

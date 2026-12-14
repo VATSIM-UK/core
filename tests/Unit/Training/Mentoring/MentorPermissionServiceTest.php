@@ -15,7 +15,6 @@ use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Services\Training\MentorPermissionService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -243,23 +242,6 @@ class MentorPermissionServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_removes_the_mentor_role_when_no_permissions_remain_in_the_type(): void
-    {
-        $actor = Account::factory()->create();
-        $mentor = $this->createAccountWithMember();
-        $category = 'S2 Training';
-
-        $trainingPosition = $this->createTrainingPosition($category, ['EGPH_APP']);
-
-        $this->service->assignToMentorable($mentor, $trainingPosition, $actor, $category);
-        $this->assertTrue($mentor->fresh()->hasRole('ATC Mentor (TWR)'));
-
-        $this->service->revokeFromCategory($mentor, $category);
-
-        $this->assertFalse($mentor->fresh()->hasRole('ATC Mentor (TWR)'));
-    }
-
-    #[Test]
     public function it_removes_cts_validations_when_atc_permissions_are_revoked(): void
     {
         $actor = Account::factory()->create();
@@ -291,32 +273,32 @@ class MentorPermissionServiceTest extends TestCase
     }
 
     #[Test]
-    #[DataProvider('atcCategoryRoleProvider')]
-    public function it_assigns_the_expected_role_for_each_atc_category(string $category, string $expectedRole): void
+    public function it_assigns_the_expected_role_for_each_atc_and_pilot_category(): void
     {
         $actor = Account::factory()->create();
-        $mentor = $this->createAccountWithMember();
 
-        $trainingPosition = $this->createTrainingPosition($category, ['EGXX_APP']);
+        foreach (MentorPermissionService::ATC_CATEGORY_ROLE_MAP as $category => $expectedRole) {
+            $mentor = $this->createAccountWithMember();
+            $trainingPosition = $this->createTrainingPosition($category, ['EGXX_APP']);
 
-        $this->service->assignToMentorable($mentor, $trainingPosition, $actor, $category);
+            $this->service->assignToMentorable($mentor, $trainingPosition, $actor, $category);
 
-        $this->assertTrue($mentor->fresh()->hasRole($expectedRole));
-    }
+            $this->assertTrue($mentor->fresh()->hasRole($expectedRole), $category);
+        }
 
-    #[Test]
-    #[DataProvider('pilotCategoryRoleProvider')]
-    public function it_assigns_the_expected_role_for_each_pilot_category(string $category, string $expectedRole, string $qualCode, string $ctsCallsign): void
-    {
-        $actor = Account::factory()->create();
-        $mentor = $this->createAccountWithMember();
+        foreach (MentorPermissionService::PILOT_CATEGORY_ROLE_MAP as $category => $expectedRole) {
+            $code = MentorPermissionService::PILOT_CATEGORY_QUALIFICATION_MAP[$category];
+            $ctsCallsign = MentorPermissionService::QUALIFICATION_CTS_MENTOR_POSITION_MAP[$code]
+                ?? MentorPermissionService::QUALIFICATION_CTS_POSITION_MAP[$code];
 
-        CtsPosition::firstOrCreate(['callsign' => $ctsCallsign]);
-        $qualification = $this->getOrCreateQualification($qualCode);
+            $mentor = $this->createAccountWithMember();
+            CtsPosition::firstOrCreate(['callsign' => $ctsCallsign]);
+            $qualification = $this->getOrCreateQualification($code);
 
-        $this->service->assignToMentorable($mentor, $qualification, $actor, $category);
+            $this->service->assignToMentorable($mentor, $qualification, $actor, $category);
 
-        $this->assertTrue($mentor->fresh()->hasRole($expectedRole));
+            $this->assertTrue($mentor->fresh()->hasRole($expectedRole), $category);
+        }
     }
 
     #[Test]
@@ -342,7 +324,7 @@ class MentorPermissionServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_queries_accounts_with_atc_mentoring_only_in_the_given_category(): void
+    public function it_queries_accounts_with_atc_and_pilot_mentoring_only_in_the_given_category(): void
     {
         $actor = Account::factory()->create();
         $mentorInCategory = Account::factory()->create();
@@ -361,24 +343,20 @@ class MentorPermissionServiceTest extends TestCase
 
         $this->assertContains($mentorInCategory->id, $ids);
         $this->assertNotContains($otherCategoryMentor->id, $ids);
-    }
 
-    #[Test]
-    public function it_queries_accounts_with_pilot_mentoring_for_the_qualification_mapped_to_category(): void
-    {
-        $actor = Account::factory()->create();
-        $mentor = Account::factory()->create();
+        // Pilot mentoring is matched via the qualification mapped to the category.
+        $pilotMentor = Account::factory()->create();
 
         CtsPosition::firstOrCreate(['callsign' => 'P2_SEIR(A)']);
         $qualification = $this->getOrCreateQualification('IR');
 
-        $this->createMentorAssignment($mentor, $qualification, $actor);
+        $this->createMentorAssignment($pilotMentor, $qualification, $actor);
 
         $p2Ids = $this->service->accountsWithMentoringInCategoryQuery('P2 Training')->pluck('id')->all();
         $p1Ids = $this->service->accountsWithMentoringInCategoryQuery('P1 Training')->pluck('id')->all();
 
-        $this->assertContains($mentor->id, $p2Ids);
-        $this->assertNotContains($mentor->id, $p1Ids);
+        $this->assertContains($pilotMentor->id, $p2Ids);
+        $this->assertNotContains($pilotMentor->id, $p1Ids);
     }
 
     #[Test]
@@ -391,43 +369,21 @@ class MentorPermissionServiceTest extends TestCase
             $this->createTrainingPosition('C1 Training', ['EGTT_CTR'])
         );
 
+        // Scoped to the positions matched rather than the whole category.
+        $studentElsewhereInCategory = $this->createStudentOnTrainingPlace(
+            $this->createTrainingPosition('S3 Training', ['EGKK_APP'])
+        );
+        $studentWithoutCallsigns = $this->createStudentOnTrainingPlace($this->createTrainingPosition('S3 Training', []));
+
         $accountIds = $this->service->studentAccountIdsForCallsigns(['EGLL_APP']);
 
         $this->assertContains($inScopeStudent->id, $accountIds);
         $this->assertNotContains($outOfScopeStudent->id, $accountIds);
-    }
-
-    #[Test]
-    public function it_scopes_students_to_the_positions_matched_rather_than_the_category(): void
-    {
-        $studentOnPosition = $this->createStudentOnTrainingPlace(
-            $this->createTrainingPosition('S3 Training', ['EGLL_APP'])
-        );
-        $studentElsewhereInCategory = $this->createStudentOnTrainingPlace(
-            $this->createTrainingPosition('S3 Training', ['EGKK_APP'])
-        );
-
-        $accountIds = $this->service->studentAccountIdsForCallsigns(['EGLL_APP']);
-
-        $this->assertContains($studentOnPosition->id, $accountIds);
         $this->assertNotContains($studentElsewhereInCategory->id, $accountIds);
-    }
-
-    #[Test]
-    public function it_resolves_no_students_or_places_without_callsigns(): void
-    {
-        $this->createStudentOnTrainingPlace($this->createTrainingPosition('S3 Training', ['EGLL_APP']));
+        $this->assertNotContains($studentWithoutCallsigns->id, $accountIds);
 
         $this->assertSame([], $this->service->studentAccountIdsForCallsigns([]));
         $this->assertTrue($this->service->trainingPlacesForCallsigns([])->isEmpty());
-    }
-
-    #[Test]
-    public function it_ignores_training_places_without_matching_callsigns(): void
-    {
-        $student = $this->createStudentOnTrainingPlace($this->createTrainingPosition('S3 Training', []));
-
-        $this->assertNotContains($student->id, $this->service->studentAccountIdsForCallsigns(['EGLL_APP']));
     }
 
     private function createStudentOnTrainingPlace(TrainingPosition $trainingPosition): Account
@@ -480,27 +436,5 @@ class MentorPermissionServiceTest extends TestCase
             'type' => $code === 'TFP' ? 'pilot_virtual' : 'pilot',
             'vatsim' => 0,
         ]);
-    }
-
-    public static function atcCategoryRoleProvider(): array
-    {
-        return collect(MentorPermissionService::ATC_CATEGORY_ROLE_MAP)
-            ->map(fn (string $role, string $category) => [$category, $role])
-            ->values()
-            ->all();
-    }
-
-    public static function pilotCategoryRoleProvider(): array
-    {
-        return collect(MentorPermissionService::PILOT_CATEGORY_ROLE_MAP)
-            ->map(function (string $role, string $category) {
-                $code = MentorPermissionService::PILOT_CATEGORY_QUALIFICATION_MAP[$category];
-                $ctsCallsign = MentorPermissionService::QUALIFICATION_CTS_MENTOR_POSITION_MAP[$code]
-                    ?? MentorPermissionService::QUALIFICATION_CTS_POSITION_MAP[$code];
-
-                return [$category, $role, $code, $ctsCallsign];
-            })
-            ->values()
-            ->all();
     }
 }

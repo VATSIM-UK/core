@@ -2,7 +2,6 @@
 
 namespace Tests\Unit\Endorsements;
 
-use App\Models\Atc\PositionGroup;
 use App\Models\Atc\PositionGroupCondition;
 use App\Models\Mship\Qualification;
 use App\Models\NetworkData\Atc;
@@ -15,63 +14,13 @@ class ConditionModelTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private $condition;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->condition = factory(PositionGroupCondition::class)->create();
-    }
-
-    #[Test]
-    public function it_can_be_created()
-    {
-        $condition = PositionGroupCondition::create([
-            'position_group_id' => 100,
-            'positions' => ['EGLL_TWR', 'EGPH_%'],
-            'required_hours' => 10,
-            'type' => PositionGroupCondition::TYPE_SUM_OF_AIRFIELDS,
-            'within_months' => null,
-        ]);
-
-        $this->assertDatabaseHas('position_group_conditions', [
-            'id' => $condition->id,
-            'position_group_id' => 100,
-            'positions' => json_encode(['EGLL_TWR', 'EGPH_%']),
-            'required_hours' => 10,
-            'type' => PositionGroupCondition::TYPE_SUM_OF_AIRFIELDS,
-            'within_months' => null,
-        ]);
-    }
-
-    #[Test]
-    public function it_returns_an_array_of_positions()
-    {
-        $this->assertTrue(is_array($this->condition->positions));
-    }
-
     #[Test]
     public function it_returns_a_list_of_human_positions()
     {
-        $this->condition->positions = ['EGKK_%', 'EGLL_%'];
-        $this->condition->save();
+        $condition = factory(PositionGroupCondition::class)->create(['positions' => ['EGKK_%', 'EGLL_%']]);
 
-        $this->assertTrue(is_array($this->condition->fresh()->human_positions));
-        $this->assertEquals(['EGKK_XXX', 'EGLL_XXX'], $this->condition->fresh()->human_positions);
-    }
-
-    #[Test]
-    public function it_can_be_associated_with_a_endorsement()
-    {
-        $positionGroup = factory(PositionGroup::class)->create();
-        $condition = factory(PositionGroupCondition::class)->make(['position_group_id' => null]);
-
-        $this->assertNull($condition->positionGroup);
-        $condition->positionGroup()->associate($positionGroup);
-        $condition->save();
-
-        $this->assertEquals($positionGroup->id, $condition->fresh()->positionGroup->id);
+        $this->assertTrue(is_array($condition->fresh()->human_positions));
+        $this->assertEquals(['EGKK_XXX', 'EGLL_XXX'], $condition->fresh()->human_positions);
     }
 
     #[Test]

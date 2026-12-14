@@ -115,40 +115,24 @@ class CalendarTimezoneTest extends TestCase
     }
 
     #[Test]
-    public function it_defaults_to_utc_until_a_timezone_is_chosen(): void
+    public function it_stores_a_valid_chosen_timezone_and_otherwise_falls_back_to_utc(): void
     {
         Livewire::test(Calendar::class)
-            ->assertSet('timezone', 'UTC');
-    }
-
-    #[Test]
-    public function it_stores_the_chosen_timezone_in_the_session(): void
-    {
-        Livewire::test(Calendar::class)
+            ->assertSet('timezone', 'UTC')
             ->call('setTimezone', 'Europe/Prague')
             ->assertSet('timezone', 'Europe/Prague');
 
         $this->assertSame('Europe/Prague', session('bookings.timezone'));
 
         Livewire::test(Calendar::class)
-            ->assertSet('timezone', 'Europe/Prague');
-    }
-
-    #[Test]
-    public function it_falls_back_to_utc_for_a_legacy_timezone_name(): void
-    {
-        Livewire::test(Calendar::class)
-            ->call('setTimezone', 'Europe/Prague')
+            ->assertSet('timezone', 'Europe/Prague')
             ->call('setTimezone', 'Asia/Calcutta')
             ->assertSet('timezone', 'UTC');
 
         $this->assertSame('UTC', session('bookings.timezone'));
-    }
 
-    #[Test]
-    public function it_falls_back_to_utc_for_an_unknown_timezone(): void
-    {
         Livewire::test(Calendar::class)
+            ->call('setTimezone', 'Europe/Prague')
             ->call('setTimezone', 'Mars/Olympus_Mons')
             ->assertSet('timezone', 'UTC');
 

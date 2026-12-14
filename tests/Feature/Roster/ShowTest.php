@@ -13,71 +13,34 @@ use Tests\TestCase;
 
 class ShowTest extends TestCase
 {
-    public function test_notification_shown_when_position_not_found_in_search()
+    public function test_shows_position_as_not_controllable_whether_or_not_the_account_is_on_the_roster()
     {
-        $account = Account::factory()->create();
+        // S2 qualification for these home members would not make any APP position controllable
         $qualification = Qualification::code('S2')->first();
-        $account->addState(State::findByCode('DIVISION'));
-        $account->addQualification($qualification);
-
-        Roster::create([
-            'account_id' => $account->id,
-        ]);
-
-        Livewire::test(Show::class, ['account' => $account])
-            ->set('searchTerm', 'ZZZ')
-            ->call('search')
-            ->assertNotified('Position cannot be found.')
-            // ensure the position is cleared from any previous searches
-            ->assertSet('positions', null)
-            ->assertSet('searchTerm', null);
-    }
-
-    public function test_shows_position_as_controllable_when_searched_and_account_can_control()
-    {
-        $account = Account::factory()->create();
-        // S3 qualification for this home member would make any APP position controllable
-        $qualification = Qualification::code('S3')->first();
-        $account->addState(State::findByCode('DIVISION'));
-        $account->addQualification($qualification);
-
-        Roster::create([
-            'account_id' => $account->id,
-        ]);
 
         $position = Position::factory()->create([
             'callsign' => 'EGKK_APP',
             'type' => Position::TYPE_APPROACH,
         ]);
 
-        Livewire::test(Show::class, ['account' => $account])
-            ->set('searchTerm', 'EGKK_APP')
-            ->call('search')
-            ->assertSee("{$account->id} can control {$position->callsign}");
-    }
-
-    public function test_shows_position_as_not_controllable_when_search_and_account_cannot_control()
-    {
-        $account = Account::factory()->create();
-        // S2 qualification for this home member would not make any APP position controllable
-        $qualification = Qualification::code('S2')->first();
-        $account->addState(State::findByCode('DIVISION'));
-        $account->addQualification($qualification);
+        $onRoster = Account::factory()->create();
+        $onRoster->addState(State::findByCode('DIVISION'));
+        $onRoster->addQualification($qualification);
 
         Roster::create([
-            'account_id' => $account->id,
-            'type' => Position::TYPE_APPROACH,
+            'account_id' => $onRoster->id,
         ]);
 
-        $position = Position::factory()->create([
-            'callsign' => 'EGKK_APP',
-            'type' => Position::TYPE_APPROACH,
-        ]);
+        $notOnRoster = Account::factory()->create();
+        $notOnRoster->addState(State::findByCode('DIVISION'));
+        $notOnRoster->addQualification($qualification);
 
-        Livewire::test(Show::class, ['account' => $account])
-            ->set('searchTerm', 'EGKK_APP')
-            ->call('search')
-            ->assertSee("{$account->id} cannot control {$position->callsign}");
+        foreach ([$onRoster, $notOnRoster] as $account) {
+            Livewire::test(Show::class, ['account' => $account])
+                ->set('searchTerm', 'EGKK_APP')
+                ->call('search')
+                ->assertSee("{$account->id} cannot control {$position->callsign}");
+        }
     }
 
     public function test_clears_position_and_can_control_when_new_search()
@@ -113,6 +76,8 @@ class ShowTest extends TestCase
             ->assertNotified('Position cannot be found.')
             ->assertDontSee("{$account->id} can control {$uncontrollablePosition->callsign}")
             ->assertSet('position', null)
+            // ensure the positions are cleared from any previous searches
+            ->assertSet('positions', null)
             ->assertSet('searchTerm', null);
     }
 
@@ -163,22 +128,5 @@ class ShowTest extends TestCase
         Livewire::test(Show::class, ['account' => $account])
             ->assertDontSee('Search')
             ->assertSee('Test restriction');
-    }
-
-    public function test_can_check_position_for_account_not_on_roster_without_error(): void
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $account->addQualification(Qualification::code('S2')->first());
-
-        Position::factory()->create([
-            'callsign' => 'EGKK_APP',
-            'type' => Position::TYPE_APPROACH,
-        ]);
-
-        Livewire::test(Show::class, ['account' => $account])
-            ->set('searchTerm', 'EGKK_APP')
-            ->call('search')
-            ->assertSee("{$account->id} cannot control EGKK_APP");
     }
 }

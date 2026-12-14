@@ -89,37 +89,14 @@ class BookingPolicyTest extends TestCase
     }
 
     #[Test]
-    public function it_rejects_when_six_advance_bookings_exist(): void
+    public function it_limits_advance_bookings_to_six(): void
     {
         $account = Account::factory()->create();
         $position = Position::factory()->create();
 
-        foreach (range(1, 6) as $i) {
-            Booking::create([
-                'position_id' => $position->id,
-                'member_id' => $account->id,
-                'type' => Booking::TYPE_STANDARD,
-                'starts_at' => Carbon::now()->addDays($i)->setHour(10),
-                'ends_at' => Carbon::now()->addDays($i)->setHour(12),
-            ]);
-        }
-
-        $this->expectException(\RuntimeException::class);
-
-        $this->policy->validateAdvanceBookingLimits(
-            $account->id,
-            Carbon::now()->addDays(7)->setHour(10),
-        );
-    }
-
-    #[Test]
-    public function it_allows_up_to_six_advance_bookings(): void
-    {
-        $account = Account::factory()->create();
-        $position = Position::factory()->create();
-
+        $bookings = [];
         foreach (range(1, 5) as $i) {
-            Booking::create([
+            $bookings[] = Booking::create([
                 'position_id' => $position->id,
                 'member_id' => $account->id,
                 'type' => Booking::TYPE_STANDARD,
@@ -128,12 +105,29 @@ class BookingPolicyTest extends TestCase
             ]);
         }
 
+        // Five existing bookings: a sixth is allowed.
+        $this->policy->validateAdvanceBookingLimits($account->id, Carbon::now()->addDays(7)->setHour(10));
+
+        $bookings[] = Booking::create([
+            'position_id' => $position->id,
+            'member_id' => $account->id,
+            'type' => Booking::TYPE_STANDARD,
+            'starts_at' => Carbon::now()->addDays(6)->setHour(10),
+            'ends_at' => Carbon::now()->addDays(6)->setHour(12),
+        ]);
+
+        // Six existing bookings: a seventh is rejected.
+        $this->assertThrows(
+            fn () => $this->policy->validateAdvanceBookingLimits($account->id, Carbon::now()->addDays(7)->setHour(10)),
+            \RuntimeException::class,
+        );
+
+        // Excluding one of the six existing bookings (the one being updated) leaves five counted.
         $this->policy->validateAdvanceBookingLimits(
             $account->id,
             Carbon::now()->addDays(7)->setHour(10),
+            excludeBookingId: $bookings[0]->id,
         );
-
-        $this->assertTrue(true);
     }
 
     #[Test]
@@ -301,35 +295,7 @@ class BookingPolicyTest extends TestCase
     }
 
     #[Test]
-    public function it_excludes_the_booking_being_updated_from_the_count(): void
-    {
-        $account = Account::factory()->create();
-        $position = Position::factory()->create();
-
-        $bookings = [];
-        foreach (range(1, 6) as $i) {
-            $bookings[] = Booking::create([
-                'position_id' => $position->id,
-                'member_id' => $account->id,
-                'type' => Booking::TYPE_STANDARD,
-                'starts_at' => Carbon::now()->addDays($i)->setHour(10),
-                'ends_at' => Carbon::now()->addDays($i)->setHour(12),
-            ]);
-        }
-
-        // Excluding one of the six existing bookings leaves only five counted,
-        // so creating a seventh is allowed.
-        $this->policy->validateAdvanceBookingLimits(
-            $account->id,
-            Carbon::now()->addDays(7)->setHour(10),
-            excludeBookingId: $bookings[0]->id,
-        );
-
-        $this->assertTrue(true);
-    }
-
-    #[Test]
-    public function it_rejects_a_third_gatwick_ground_or_delivery_booking(): void
+    public function it_limits_gatwick_ground_and_delivery_bookings_to_two(): void
     {
         $account = Account::factory()->create();
         Position::factory()->create(['callsign' => 'EGKK_GND']);
@@ -342,6 +308,9 @@ class BookingPolicyTest extends TestCase
             'starts_at' => Carbon::now()->addDays(1)->setHour(10),
             'ends_at' => Carbon::now()->addDays(1)->setHour(12),
         ]);
+
+        // One existing booking: a second is allowed.
+        $this->policy->validateGatwickLimit($account->id);
 
         Booking::create([
             'position_id' => Position::where('callsign', 'EGKK_DEL')->first()->id,
@@ -354,26 +323,6 @@ class BookingPolicyTest extends TestCase
         $this->expectException(\RuntimeException::class);
 
         $this->policy->validateGatwickLimit($account->id);
-    }
-
-    #[Test]
-    public function it_allows_two_gatwick_bookings(): void
-    {
-        $account = Account::factory()->create();
-        Position::factory()->create(['callsign' => 'EGKK_GND']);
-        Position::factory()->create(['callsign' => 'EGKK_DEL']);
-
-        Booking::create([
-            'position_id' => Position::where('callsign', 'EGKK_GND')->first()->id,
-            'member_id' => $account->id,
-            'type' => Booking::TYPE_STANDARD,
-            'starts_at' => Carbon::now()->addDays(1)->setHour(10),
-            'ends_at' => Carbon::now()->addDays(1)->setHour(12),
-        ]);
-
-        $this->policy->validateGatwickLimit($account->id);
-
-        $this->assertTrue(true);
     }
 
     #[Test]
@@ -434,10 +383,12 @@ class BookingPolicyTest extends TestCase
     }
 
     #[Test]
-    public function it_rejects_a_booking_less_than_two_hours_in_advance(): void
+    public function it_requires_two_hours_notice_when_not_controlling(): void
     {
         $account = Account::factory()->create();
         $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
+
+        $this->policy->validateMinimumNotice($account->id, $position->id, Carbon::now()->addHours(3));
 
         $this->expectException(\RuntimeException::class);
 
@@ -473,92 +424,39 @@ class BookingPolicyTest extends TestCase
     }
 
     #[Test]
-    public function it_rejects_an_extend_within_two_hours_when_controlling_a_different_position(): void
+    public function it_rejects_an_extend_within_two_hours_when_not_currently_on_the_position(): void
     {
-        $account = Account::factory()->create();
         $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
         Position::factory()->create(['callsign' => 'EGKK_APP']);
 
+        // Controlling a different position
+        $otherPositionController = Account::factory()->create();
         factory(\App\Models\NetworkData\Atc::class)->create([
-            'account_id' => $account->id,
+            'account_id' => $otherPositionController->id,
             'callsign' => 'EGKK_APP',
             'connected_at' => Carbon::now()->subHour(),
             'disconnected_at' => null,
         ]);
 
-        $this->expectException(\RuntimeException::class);
-
-        $this->policy->validateMinimumNotice(
-            $account->id,
-            $position->id,
-            Carbon::now()->addMinutes(30),
-        );
-    }
-
-    #[Test]
-    public function it_rejects_an_extend_within_two_hours_when_session_has_ended(): void
-    {
-        $account = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-
+        // Session on the position has ended
+        $endedController = Account::factory()->create();
         factory(\App\Models\NetworkData\Atc::class)->states('offline')->create([
-            'account_id' => $account->id,
+            'account_id' => $endedController->id,
             'callsign' => 'EGKK_TWR',
             'connected_at' => Carbon::now()->subHours(3),
             'disconnected_at' => Carbon::now()->subHours(2),
         ]);
 
-        $this->expectException(\RuntimeException::class);
-
-        $this->policy->validateMinimumNotice(
-            $account->id,
-            $position->id,
-            Carbon::now()->addMinutes(30),
-        );
+        foreach ([$otherPositionController, $endedController] as $account) {
+            $this->assertThrows(
+                fn () => $this->policy->validateMinimumNotice($account->id, $position->id, Carbon::now()->addMinutes(30)),
+                \RuntimeException::class,
+            );
+        }
     }
 
     #[Test]
-    public function it_allows_a_booking_two_or_more_hours_in_advance_without_controlling(): void
-    {
-        $account = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-
-        $this->policy->validateMinimumNotice(
-            $account->id,
-            $position->id,
-            Carbon::now()->addHours(3),
-        );
-
-        $this->assertTrue(true);
-    }
-
-    #[Test]
-    public function it_rejects_when_endorsement_expires_before_booked_time(): void
-    {
-        $account = Account::factory()->create();
-        $position = Position::factory()->create();
-
-        $group = PositionGroup::factory()->create();
-        $group->positions()->attach($position);
-
-        Account\Endorsement::factory()->create([
-            'account_id' => $account->id,
-            'endorsable_id' => $group->id,
-            'endorsable_type' => PositionGroup::class,
-            'expires_at' => Carbon::now()->addDays(3),
-        ]);
-
-        $this->expectException(\RuntimeException::class);
-
-        $this->policy->validateFutureQualification(
-            $account->id,
-            $position->id,
-            Carbon::now()->addDays(10),
-        );
-    }
-
-    #[Test]
-    public function it_allows_when_endorsement_expires_after_booked_time(): void
+    public function it_requires_the_endorsement_to_be_valid_at_the_booked_time(): void
     {
         $account = Account::factory()->create();
         $position = Position::factory()->create();
@@ -573,35 +471,23 @@ class BookingPolicyTest extends TestCase
             'expires_at' => Carbon::now()->addDays(30),
         ]);
 
-        $this->policy->validateFutureQualification(
-            $account->id,
-            $position->id,
-            Carbon::now()->addDays(10),
-        );
+        // Endorsement expires after the booked time
+        $this->policy->validateFutureQualification($account->id, $position->id, Carbon::now()->addDays(10));
 
-        $this->assertTrue(true);
+        $this->expectException(\RuntimeException::class);
+
+        // Endorsement expires before the booked time
+        $this->policy->validateFutureQualification($account->id, $position->id, Carbon::now()->addDays(40));
     }
 
     #[Test]
-    public function it_allows_positions_with_no_position_groups(): void
+    public function it_requires_an_endorsement_only_for_positions_in_a_group(): void
     {
         $account = Account::factory()->create();
         $position = Position::factory()->create();
 
-        $this->policy->validateFutureQualification(
-            $account->id,
-            $position->id,
-            Carbon::now()->addDay(),
-        );
-
-        $this->assertTrue(true);
-    }
-
-    #[Test]
-    public function it_rejects_when_member_has_no_endorsement_for_the_group(): void
-    {
-        $account = Account::factory()->create();
-        $position = Position::factory()->create();
+        // No position groups: allowed
+        $this->policy->validateFutureQualification($account->id, $position->id, Carbon::now()->addDay());
 
         $group = PositionGroup::factory()->create();
         $group->positions()->attach($position);

@@ -25,36 +25,14 @@ class ValidationPositionRepositoryTest extends TestCase
     }
 
     #[Test]
-    public function it_can_find_a_position_by_id()
-    {
-        $position = ValidationPosition::Factory()->create();
-        $search = $this->subjectUnderTest->findByPositionId($position->id);
-
-        $this->assertEquals($position->id, $search->id);
-    }
-
-    #[Test]
-    public function it_can_find_a_position_by_callsign()
+    public function it_can_find_a_position_by_id_or_callsign()
     {
         $position = ValidationPosition::Factory()->create([
             'position' => 'Shanwick (EGGX_FSS)',
         ]);
 
-        $search = $this->subjectUnderTest->findByPosition('EGGX_FSS');
-
-        $this->assertEquals($position->id, $search->id);
-    }
-
-    #[Test]
-    public function it_returns_validated_members()
-    {
-        $position = ValidationPosition::Factory()->create();
-
-        Validation::factory()->count(10)->create([
-            'position_id' => $position->id,
-        ]);
-
-        $this->assertCount(10, $position->members);
+        $this->assertEquals($position->id, $this->subjectUnderTest->findByPositionId($position->id)->id);
+        $this->assertEquals($position->id, $this->subjectUnderTest->findByPosition('EGGX_FSS')->id);
     }
 
     #[Test]

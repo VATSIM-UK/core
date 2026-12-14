@@ -14,43 +14,15 @@ use Tests\TestCase;
 class AddToCalendarTraitTest extends TestCase
 {
     #[Test]
-    public function it_generates_google_calendar_url(): void
+    public function it_generates_calendar_links_for_each_provider(): void
     {
         $instance = $this->createTraitInstance();
+        $record = $this->createTestRecord();
 
-        $url = $instance->publicBuildCalendarLink($this->createTestRecord(), 'google');
-
-        $this->assertStringStartsWith('https://calendar.google.com', $url);
-    }
-
-    #[Test]
-    public function it_generates_yahoo_calendar_url(): void
-    {
-        $instance = $this->createTraitInstance();
-
-        $url = $instance->publicBuildCalendarLink($this->createTestRecord(), 'yahoo');
-
-        $this->assertStringStartsWith('https://calendar.yahoo.com', $url);
-    }
-
-    #[Test]
-    public function it_generates_web_outlook_url(): void
-    {
-        $instance = $this->createTraitInstance();
-
-        $url = $instance->publicBuildCalendarLink($this->createTestRecord(), 'webOutlook');
-
-        $this->assertStringStartsWith('https://outlook.live.com', $url);
-    }
-
-    #[Test]
-    public function it_generates_office_calendar_url(): void
-    {
-        $instance = $this->createTraitInstance();
-
-        $url = $instance->publicBuildCalendarLink($this->createTestRecord(), 'webOffice');
-
-        $this->assertStringContainsString('outlook', $url);
+        $this->assertStringStartsWith('https://calendar.google.com', $instance->publicBuildCalendarLink($record, 'google'));
+        $this->assertStringStartsWith('https://calendar.yahoo.com', $instance->publicBuildCalendarLink($record, 'yahoo'));
+        $this->assertStringStartsWith('https://outlook.live.com', $instance->publicBuildCalendarLink($record, 'webOutlook'));
+        $this->assertStringContainsString('outlook', $instance->publicBuildCalendarLink($record, 'webOffice'));
     }
 
     #[Test]

@@ -5,7 +5,6 @@ namespace Tests\Feature\Admin\Filament;
 use App\Http\Middleware\TrainingPanelAccessMiddleware;
 use App\Models\Mship\Account;
 use App\Models\Mship\Account\Ban;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Role;
@@ -13,8 +12,6 @@ use Tests\TestCase;
 
 class TrainingPanelAccessTest extends TestCase
 {
-    use DatabaseTransactions;
-
     private string $path = '/training';
 
     #[Test]
@@ -26,32 +23,29 @@ class TrainingPanelAccessTest extends TestCase
     }
 
     #[Test]
-    public function it_redirects_to_login_when_unauthenticated()
+    public function it_redirects_to_login_when_unauthenticated_including_livewire_updates()
     {
         $this->get($this->path)->assertRedirect('/login');
+
+        // Panel access is re-checked on Livewire update requests too.
+        $this->assertContains(TrainingPanelAccessMiddleware::class, Livewire::getPersistentMiddleware());
     }
 
     #[Test]
-    public function it_returns403_when_navigating_to_url_without_role()
+    public function it_only_allows_access_to_accounts_with_a_role_granting_access()
     {
         $account = Account::factory()->create();
 
         $this->actingAs($account);
 
         $this->get($this->path)->assertStatus(404);
-    }
-
-    #[Test]
-    public function it_returns200_when_navigating_to_url_with_role()
-    {
-        $account = Account::factory()->create();
 
         $role = factory(Role::class)->create();
         $role->givePermissionTo('training.access');
 
         $account->assignRole($role);
 
-        $this->actingAs($account);
+        $this->actingAs($account->fresh());
 
         $this->get($this->path)->assertStatus(200);
         $this->assertFalse($account->can('training.exams.conduct.obs'));
@@ -82,11 +76,5 @@ class TrainingPanelAccessTest extends TestCase
         $this->actingAs($account);
 
         $this->get($this->path)->assertRedirect(route('banned.local'));
-    }
-
-    #[Test]
-    public function it_reapplies_panel_access_middleware_on_livewire_updates()
-    {
-        $this->assertContains(TrainingPanelAccessMiddleware::class, Livewire::getPersistentMiddleware());
     }
 }

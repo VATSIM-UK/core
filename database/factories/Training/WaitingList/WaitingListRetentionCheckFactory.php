@@ -14,7 +14,7 @@ class WaitingListRetentionCheckFactory extends Factory
     public function definition(): array
     {
         return [
-            'waiting_list_account_id' => $this->faker->randomNumber(),
+            'waiting_list_account_id' => $this->faker->unique()->numberBetween(1, 2_000_000_000),
             'token' => Str::random(10),
             'expires_at' => Carbon::now(),
             'response_at' => Carbon::now(),

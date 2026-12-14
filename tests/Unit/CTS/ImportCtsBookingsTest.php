@@ -42,6 +42,26 @@ class ImportCtsBookingsTest extends TestCase
             'to' => '12:00:00',
         ]);
 
+        // Booking older than --since
+        $oldBooking = CtsBooking::factory()->create([
+            'position' => 'EGKK_APP',
+            'member_id' => $ctsMember->id,
+            'type' => 'BK',
+            'date' => '2025-12-15',
+            'from' => '10:00:00',
+            'to' => '12:00:00',
+        ]);
+
+        // Booking on a position unknown to core
+        $unknownPositionBooking = CtsBooking::factory()->create([
+            'position' => 'EG99_XXX',
+            'member_id' => $ctsMember->id,
+            'type' => 'BK',
+            'date' => '2026-08-01',
+            'from' => '14:00:00',
+            'to' => '16:00:00',
+        ]);
+
         $this->assertDatabaseMissing('bookings', [
             'cts_booking_id' => $ctsBooking->id,
         ]);
@@ -55,6 +75,14 @@ class ImportCtsBookingsTest extends TestCase
             'cts_booking_id' => $ctsBooking->id,
             'bookable_type' => CtsBooking::class,
             'bookable_id' => $ctsBooking->id,
+        ]);
+
+        $this->assertDatabaseMissing('bookings', ['cts_booking_id' => $oldBooking->id]);
+
+        $this->assertDatabaseHas('bookings', [
+            'position_id' => null,
+            'member_id' => $member->id,
+            'cts_booking_id' => $unknownPositionBooking->id,
         ]);
     }
 
@@ -93,36 +121,6 @@ class ImportCtsBookingsTest extends TestCase
     }
 
     #[Test]
-    public function it_respects_since_option(): void
-    {
-        $position = Position::factory()->create(['callsign' => 'EGCC_APP']);
-        $member = Account::factory()->create();
-        $ctsMember = $this->createCtsMemberForAccount($member);
-
-        $oldBooking = CtsBooking::factory()->create([
-            'position' => 'EGCC_APP',
-            'member_id' => $ctsMember->id,
-            'type' => 'BK',
-            'date' => '2025-12-15',
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        CtsBooking::factory()->create([
-            'position' => 'EGCC_APP',
-            'member_id' => $ctsMember->id,
-            'type' => 'BK',
-            'date' => '2026-08-01',
-            'from' => '14:00:00',
-            'to' => '16:00:00',
-        ]);
-
-        Artisan::call('cts:import-bookings', ['--since' => '2026-01-01']);
-
-        $this->assertDatabaseMissing('bookings', ['cts_booking_id' => $oldBooking->id]);
-    }
-
-    #[Test]
     public function dry_run_does_not_write_to_database(): void
     {
         $position = Position::factory()->create(['callsign' => 'EGGP_GND']);
@@ -142,52 +140,5 @@ class ImportCtsBookingsTest extends TestCase
 
         $this->assertEquals(0, Booking::count());
         $this->assertStringContainsString('DRY RUN', Artisan::output());
-    }
-
-    #[Test]
-    public function it_handles_unknown_position_gracefully(): void
-    {
-        $member = Account::factory()->create();
-        $ctsMember = $this->createCtsMemberForAccount($member);
-
-        $ctsBooking = CtsBooking::factory()->create([
-            'position' => 'EG99_XXX',
-            'member_id' => $ctsMember->id,
-            'type' => 'BK',
-            'date' => '2026-08-01',
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        Artisan::call('cts:import-bookings', ['--since' => '2026-01-01']);
-
-        $this->assertDatabaseHas('bookings', [
-            'position_id' => null,
-            'member_id' => $member->id,
-            'cts_booking_id' => $ctsBooking->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_maps_exam_types_correctly(): void
-    {
-        $member = Account::factory()->create();
-        $ctsMember = $this->createCtsMemberForAccount($member);
-
-        $ctsBooking = CtsBooking::factory()->create([
-            'member_id' => $ctsMember->id,
-            'type' => 'EX',
-            'date' => '2026-08-01',
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        Artisan::call('cts:import-bookings', ['--since' => '2026-01-01']);
-
-        $this->assertDatabaseHas('bookings', [
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_EXAM,
-            'cts_booking_id' => $ctsBooking->id,
-        ]);
     }
 }

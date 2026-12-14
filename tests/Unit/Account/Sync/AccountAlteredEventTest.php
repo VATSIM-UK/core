@@ -9,7 +9,6 @@ use App\Jobs\Mship\SyncToHelpdesk;
 use App\Jobs\Mship\SyncToMoodle;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -28,14 +27,6 @@ class AccountAlteredEventTest extends TestCase
         $this->user->saveQuietly();
 
         Cache::flush(); // Remove time lockout cache
-    }
-
-    #[Test]
-    public function it_triggers_event()
-    {
-        Event::fake();
-        event(new AccountAltered($this->user));
-        Event::assertDispatched(AccountAltered::class);
     }
 
     #[Test]

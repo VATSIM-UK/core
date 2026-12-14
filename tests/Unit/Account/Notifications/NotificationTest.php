@@ -13,30 +13,16 @@ class NotificationTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_can_associate_read_notifications()
-    {
-        $notification = factory(Notification::class)->create(['status' => Notification::STATUS_GENERAL]);
-        $this->assertCount(0, $this->user->readSystemNotifications);
-        $this->user->readSystemNotifications()
-            ->attach($notification->id, ['created_at' => Carbon::now()]);
-        $this->assertCount(1, $this->user->fresh()->readSystemNotifications);
-    }
-
-    #[Test]
-    public function it_can_report_a_notification_is_read()
+    public function it_tracks_read_and_unread_notifications()
     {
         $notification1 = factory(Notification::class)->create(['status' => Notification::STATUS_GENERAL]);
         $notification2 = factory(Notification::class)->create(['status' => Notification::STATUS_GENERAL]);
+        $this->assertCount(0, $this->user->readSystemNotifications);
+        $this->assertCount(2, $this->user->unread_notifications);
         $this->user->readSystemNotifications()
             ->attach($notification1->id, ['created_at' => Carbon::now()]);
         $this->assertTrue($this->user->hasReadNotification($notification1));
         $this->assertFalse($this->user->hasReadNotification($notification2));
-    }
-
-    #[Test]
-    public function it_can_shows_unread_notifications()
-    {
-        factory(Notification::class)->create(['status' => Notification::STATUS_GENERAL]);
-        $this->assertCount(1, $this->user->unread_notifications);
+        $this->assertCount(1, $this->user->fresh()->readSystemNotifications);
     }
 }

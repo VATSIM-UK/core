@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Sleep;
 use Throwable;
 
 class Discord
@@ -669,7 +670,7 @@ class Discord
 
                 $waitTime = min($waitTime, 30.0);
 
-                usleep((int) ($waitTime * 1_000_000));
+                Sleep::usleep((int) ($waitTime * 1_000_000));
             } else {
                 $this->consecutive429s = 0;
                 $this->updateBucketTracking($response);
@@ -705,7 +706,7 @@ class Discord
             // If we have ≤ 2 requests remaining and the bucket hasn't reset yet
             if ($info['remaining'] <= 2 && $timeUntilReset > 0) {
                 $delay = $timeUntilReset + 0.05; // 50ms buffer
-                usleep((int) ($delay * 1_000_000));
+                Sleep::usleep((int) ($delay * 1_000_000));
 
                 return;
             }
@@ -729,7 +730,7 @@ class Discord
                 // Approaching 50 req/sec — wait until the next second window
                 $waitTime = ($currentSecond + 1) - microtime(true) + 0.05;
                 if ($waitTime > 0) {
-                    usleep((int) ($waitTime * 1_000_000));
+                    Sleep::usleep((int) ($waitTime * 1_000_000));
                 }
             }
         } catch (\Exception $e) {

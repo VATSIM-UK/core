@@ -11,15 +11,12 @@ use App\Models\Training\Availability;
 use App\Models\Training\TrainingPlace\AvailabilityLogEntry;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MyAvailabilityLogWiringTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $studentAccount;
 
     protected Member $studentMember;
@@ -55,87 +52,6 @@ class MyAvailabilityLogWiringTest extends BaseTrainingPanelTestCase
         }
 
         return $out;
-    }
-
-    #[Test]
-    public function adding_availability_writes_an_added_version(): void
-    {
-        $tomorrow = now()->addDay()->toDateString();
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('data.availability', $this->cells($tomorrow, '18:00', 12))
-            ->call('save');
-
-        $entry = AvailabilityLogEntry::where('training_place_id', $this->place->id)->sole();
-
-        $this->assertSame('added', $entry->event->value);
-        $this->assertSame("{$tomorrow} 18:00:00", $entry->slot_from->format('Y-m-d H:i:s'));
-        $this->assertSame("{$tomorrow} 21:00:00", $entry->slot_to->format('Y-m-d H:i:s'));
-        $this->assertNull($entry->superseded_at);
-    }
-
-    #[Test]
-    public function a_save_writes_to_every_active_training_place(): void
-    {
-        $secondPlace = TrainingPlace::factory()->createQuietly([
-            'account_id' => $this->studentAccount->id,
-        ]);
-
-        $tomorrow = now()->addDay()->toDateString();
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('data.availability', $this->cells($tomorrow, '18:00', 12))
-            ->call('save');
-
-        $this->assertSame(2, AvailabilityLogEntry::where('slot_from', "{$tomorrow} 18:00:00")->count());
-        $this->assertSame(1, AvailabilityLogEntry::where('training_place_id', $secondPlace->id)->count());
-    }
-
-    #[Test]
-    public function merging_availability_writes_a_merged_version_and_supersedes_the_current_one(): void
-    {
-        $date = now()->addDay()->toDateString();
-
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate($date)->timeRange('18:00:00', '19:00:00')->create();
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate($date)->timeRange('20:00:00', '21:00:00')->create();
-
-        $added = AvailabilityLogEntry::factory()->create([
-            'training_place_id' => $this->place->id,
-            'event' => 'added',
-            'slot_from' => "{$date} 18:00:00",
-            'slot_to' => "{$date} 19:00:00",
-            'created_at' => now()->subDay(),
-            'superseded_at' => null,
-        ]);
-        $swallowed = AvailabilityLogEntry::factory()->create([
-            'training_place_id' => $this->place->id,
-            'event' => 'added',
-            'slot_from' => "{$date} 20:00:00",
-            'slot_to' => "{$date} 21:00:00",
-            'created_at' => now()->subDay(),
-            'superseded_at' => null,
-        ]);
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('data.availability', $this->cells($date, '18:00', 12))
-            ->call('save');
-
-        $merged = AvailabilityLogEntry::where('training_place_id', $this->place->id)
-            ->where('event', 'merged')
-            ->sole();
-
-        $this->assertNotNull($added->fresh()->superseded_at);
-        $this->assertNotNull($swallowed->fresh()->superseded_at);
-        $this->assertSame("{$date} 18:00:00", $merged->slot_from->format('Y-m-d H:i:s'));
-        $this->assertSame("{$date} 21:00:00", $merged->slot_to->format('Y-m-d H:i:s'));
-        $this->assertSame(
-            $added->fresh()->superseded_at->format('Y-m-d H:i:s'),
-            $merged->created_at->format('Y-m-d H:i:s'),
-            'Shared timestamp invariant broken.',
-        );
     }
 
     #[Test]

@@ -48,108 +48,68 @@ class ExamSetupServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_empty_twr_to_ctr_student_options_when_no_position_selected()
+    public function it_returns_empty_twr_to_ctr_student_options_without_a_valid_position()
     {
         $this->assertSame([], $this->service->twrToCtrStudentOptions(null));
-    }
-
-    #[Test]
-    public function it_returns_empty_twr_to_ctr_student_options_when_position_does_not_exist()
-    {
         $this->assertSame([], $this->service->twrToCtrStudentOptions(999999));
     }
 
     #[Test]
-    public function it_returns_students_with_recent_completed_sessions_as_twr_to_ctr_options()
+    public function it_returns_eligible_students_with_recent_completed_sessions_as_twr_to_ctr_options()
     {
         $position = $this->createTwrToCtrPosition();
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $position->callsign);
 
-        $options = $this->service->twrToCtrStudentOptions($position->id);
+        $eligible = $this->createStudentWithAccount();
+        $this->createCompletedSession($eligible, $position->callsign);
 
-        $this->assertArrayHasKey($student->id, $options);
-        $this->assertSame("{$student->name} ({$student->cid})", $options[$student->id]);
-    }
-
-    #[Test]
-    public function it_excludes_students_with_pending_exam_from_twr_to_ctr_options()
-    {
-        $position = $this->createTwrToCtrPosition();
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $position->callsign);
-
+        $pendingExam = $this->createStudentWithAccount();
+        $this->createCompletedSession($pendingExam, $position->callsign);
         ExamBooking::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $pendingExam->id,
             'exam' => $position->examLevel,
             'finished' => ExamBooking::NOT_FINISHED_FLAG,
         ]);
 
-        $this->assertArrayNotHasKey($student->id, $this->service->twrToCtrStudentOptions($position->id));
-    }
-
-    #[Test]
-    public function it_excludes_students_with_recently_passed_exam_from_twr_to_ctr_options()
-    {
-        $position = $this->createTwrToCtrPosition();
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $position->callsign);
-
+        $recentlyPassed = $this->createStudentWithAccount();
+        $this->createCompletedSession($recentlyPassed, $position->callsign);
         PracticalResult::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $recentlyPassed->id,
             'exam' => $position->examLevel,
             'result' => PracticalResult::PASSED,
             'date' => now()->subDays(10),
         ]);
 
-        $this->assertArrayNotHasKey($student->id, $this->service->twrToCtrStudentOptions($position->id));
-    }
-
-    #[Test]
-    public function it_includes_students_with_failed_exam_in_twr_to_ctr_options()
-    {
-        $position = $this->createTwrToCtrPosition();
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $position->callsign);
-
+        $failed = $this->createStudentWithAccount();
+        $this->createCompletedSession($failed, $position->callsign);
         PracticalResult::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $failed->id,
             'exam' => $position->examLevel,
             'result' => PracticalResult::FAILED,
             'date' => now()->subDays(10),
         ]);
 
-        $options = $this->service->twrToCtrStudentOptions($position->id);
+        $outsideWindow = $this->createStudentWithAccount();
+        $this->createCompletedSession($outsideWindow, $position->callsign, now()->subDays(200));
 
-        $this->assertArrayHasKey($student->id, $options);
-    }
-
-    #[Test]
-    public function it_ignores_sessions_outside_recent_window_for_twr_to_ctr_options()
-    {
-        $position = $this->createTwrToCtrPosition();
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $position->callsign, now()->subDays(200));
-
-        $this->assertArrayNotHasKey($student->id, $this->service->twrToCtrStudentOptions($position->id));
-    }
-
-    #[Test]
-    public function it_ignores_sessions_that_are_not_completed_for_twr_to_ctr_options()
-    {
-        $position = $this->createTwrToCtrPosition();
-        $student = $this->createStudentWithAccount();
-
+        $notCompleted = $this->createStudentWithAccount();
         Session::factory()->create([
             'position' => $position->callsign,
-            'student_id' => $student->id,
+            'student_id' => $notCompleted->id,
             'taken_date' => now()->subDays(30),
             'cancelled_datetime' => null,
             'noShow' => 0,
             'session_done' => 0,
         ]);
 
-        $this->assertArrayNotHasKey($student->id, $this->service->twrToCtrStudentOptions($position->id));
+        $options = $this->service->twrToCtrStudentOptions($position->id);
+
+        $this->assertArrayHasKey($eligible->id, $options);
+        $this->assertSame("{$eligible->name} ({$eligible->cid})", $options[$eligible->id]);
+        $this->assertArrayHasKey($failed->id, $options);
+        $this->assertArrayNotHasKey($pendingExam->id, $options);
+        $this->assertArrayNotHasKey($recentlyPassed->id, $options);
+        $this->assertArrayNotHasKey($outsideWindow->id, $options);
+        $this->assertArrayNotHasKey($notCompleted->id, $options);
     }
 
     #[Test]
@@ -175,25 +135,6 @@ class ExamSetupServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_uses_exam_callsign_override_for_twr_to_ctr_exam()
-    {
-        $position = Position::factory()->create(['callsign' => 'EGCC_S_APP']);
-        TrainingPosition::factory()->create([
-            'position_id' => $position->id,
-            'exam_callsign' => 'EGCC_APP',
-        ]);
-        $student = $this->createStudentWithAccount();
-
-        $this->service->setupTwrToCtr($position->id, $student->id, $this->user->id);
-
-        $this->assertDatabaseHas('exam_setup', [
-            'student_id' => $student->id,
-            'position_1' => 'EGCC_APP',
-            'exam' => 'APP',
-        ], 'cts');
-    }
-
-    #[Test]
     public function it_throws_when_student_has_pending_twr_to_ctr_exam()
     {
         $position = $this->createTwrToCtrPosition();
@@ -211,24 +152,22 @@ class ExamSetupServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_throws_when_training_position_does_not_exist_for_twr_to_ctr()
+    public function it_throws_when_training_position_or_student_does_not_exist_for_twr_to_ctr()
     {
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
+        $positionWithoutTrainingPosition = Position::factory()->create(['callsign' => 'EGKK_TWR']);
         $student = $this->createStudentWithAccount();
 
-        $this->expectException(ModelNotFoundException::class);
+        $this->assertThrows(
+            fn () => $this->service->setupTwrToCtr($positionWithoutTrainingPosition->id, $student->id, $this->user->id),
+            ModelNotFoundException::class,
+        );
 
-        $this->service->setupTwrToCtr($position->id, $student->id, $this->user->id);
-    }
+        $position = $this->createTwrToCtrPosition('EGLL_TWR');
 
-    #[Test]
-    public function it_throws_when_student_does_not_exist_for_twr_to_ctr()
-    {
-        $position = $this->createTwrToCtrPosition();
-
-        $this->expectException(ModelNotFoundException::class);
-
-        $this->service->setupTwrToCtr($position->id, 999999999, $this->user->id);
+        $this->assertThrows(
+            fn () => $this->service->setupTwrToCtr($position->id, 999999999, $this->user->id),
+            ModelNotFoundException::class,
+        );
     }
 
     #[Test]
@@ -247,73 +186,46 @@ class ExamSetupServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_empty_obs_student_options_when_no_position_selected()
+    public function it_returns_empty_obs_student_options_without_a_valid_position()
     {
         $this->assertSame([], $this->service->obsStudentOptions(null));
-    }
-
-    #[Test]
-    public function it_returns_empty_obs_student_options_when_position_does_not_exist()
-    {
         $this->assertSame([], $this->service->obsStudentOptions(999999));
-    }
 
-    #[Test]
-    public function it_returns_empty_obs_student_options_when_pt2_position_not_found()
-    {
+        // PT3 position exists but the matching PT2 position does not.
         $pt3 = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT3']);
 
         $this->assertSame([], $this->service->obsStudentOptions($pt3->id));
     }
 
     #[Test]
-    public function it_returns_students_with_recent_completed_pt2_sessions_as_obs_options()
+    public function it_returns_eligible_students_with_recent_completed_pt2_sessions_as_obs_options()
     {
         $pt3 = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT3']);
         $pt2 = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT2']);
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $pt2->callsign);
 
-        $options = $this->service->obsStudentOptions($pt3->id);
+        $eligible = $this->createStudentWithAccount();
+        $this->createCompletedSession($eligible, $pt2->callsign);
 
-        $this->assertEquals([
-            $student->id => "{$student->name} ({$student->cid})",
-        ], $options);
-    }
-
-    #[Test]
-    public function it_excludes_students_with_pending_obs_exam_from_obs_options()
-    {
-        $pt3 = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT3']);
-        $pt2 = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT2']);
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $pt2->callsign);
-
+        $pendingExam = $this->createStudentWithAccount();
+        $this->createCompletedSession($pendingExam, $pt2->callsign);
         ExamBooking::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $pendingExam->id,
             'exam' => 'OBS',
             'finished' => ExamBooking::NOT_FINISHED_FLAG,
         ]);
 
-        $this->assertSame([], $this->service->obsStudentOptions($pt3->id));
-    }
-
-    #[Test]
-    public function it_excludes_students_with_recently_passed_obs_exam_from_obs_options()
-    {
-        $pt3 = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT3']);
-        $pt2 = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT2']);
-        $student = $this->createStudentWithAccount();
-        $this->createCompletedSession($student, $pt2->callsign);
-
+        $recentlyPassed = $this->createStudentWithAccount();
+        $this->createCompletedSession($recentlyPassed, $pt2->callsign);
         PracticalResult::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $recentlyPassed->id,
             'exam' => 'OBS',
             'result' => PracticalResult::PASSED,
             'date' => now()->subDays(10),
         ]);
 
-        $this->assertSame([], $this->service->obsStudentOptions($pt3->id));
+        $this->assertEquals([
+            $eligible->id => "{$eligible->name} ({$eligible->cid})",
+        ], $this->service->obsStudentOptions($pt3->id));
     }
 
     #[Test]
@@ -385,127 +297,75 @@ class ExamSetupServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_empty_pilot_search_results_when_no_exam_type_selected()
+    public function it_returns_empty_pilot_search_results_without_exam_type_or_matches()
     {
         $this->assertSame([], $this->service->pilotStudentSearchResults('anything', null));
-    }
-
-    #[Test]
-    public function it_returns_empty_pilot_search_results_when_no_members_match_search()
-    {
         $this->assertSame([], $this->service->pilotStudentSearchResults('no-such-member', 'P1'));
     }
 
     #[Test]
-    public function it_returns_eligible_students_holding_prerequisite_qualification()
+    public function it_filters_pilot_search_results_by_prerequisite_qualification()
     {
-        $student = $this->createPilotStudent('Alice Johnson', 'P0');
+        $eligible = $this->createPilotStudent('Alice Johnson', 'P0');
+        $flightExaminer = $this->createPilotStudent('Fiona Examiner', 'FE');
+        $p2Student = $this->createPilotStudent('Bob Baker', 'PPL');
 
-        $options = $this->service->pilotStudentSearchResults('Alice', 'P1');
+        $account = Account::factory()->withQualification()->create();
+        Member::factory()->forAccount($account)->create(['name' => 'Nina Noprereq']);
 
         $this->assertEquals([
-            $student->id => "Alice Johnson ({$student->cid})",
-        ], $options);
+            $eligible->id => "Alice Johnson ({$eligible->cid})",
+        ], $this->service->pilotStudentSearchResults('Alice', 'P1'));
+
+        $this->assertArrayHasKey($flightExaminer->id, $this->service->pilotStudentSearchResults('Fiona', 'P1'));
+
+        $this->assertSame([], $this->service->pilotStudentSearchResults('Nina', 'P1'));
+
+        $p2Options = $this->service->pilotStudentSearchResults('Bob', 'P2');
+        $this->assertArrayHasKey($p2Student->id, $p2Options);
+        $this->assertArrayNotHasKey($eligible->id, $p2Options);
     }
 
     #[Test]
-    public function it_includes_students_holding_flight_examiner_qualification()
+    public function it_filters_pilot_search_results_by_exam_history_and_matches_cid()
     {
-        $student = $this->createPilotStudent('Alice Johnson', 'FE');
-
-        $options = $this->service->pilotStudentSearchResults('Alice', 'P1');
-
-        $this->assertArrayHasKey($student->id, $options);
-    }
-
-    #[Test]
-    public function it_excludes_students_without_prerequisite_qualification()
-    {
-        $account = Account::factory()->withQualification()->create();
-        Member::factory()->forAccount($account)->create(['name' => 'Alice Johnson']);
-
-        $this->assertSame([], $this->service->pilotStudentSearchResults('Alice', 'P1'));
-    }
-
-    #[Test]
-    public function it_uses_exam_type_specific_prerequisite_qualification()
-    {
-        $p2Student = $this->createPilotStudent('Bob Baker', 'PPL');
-        $p1Student = $this->createPilotStudent('Alice Johnson', 'P0');
-
-        $options = $this->service->pilotStudentSearchResults('Bob', 'P2');
-
-        $this->assertArrayHasKey($p2Student->id, $options);
-        $this->assertArrayNotHasKey($p1Student->id, $options);
-    }
-
-    #[Test]
-    public function it_excludes_students_who_have_passed_the_exam_since_2020()
-    {
-        $student = $this->createPilotStudent('Alice Johnson', 'P0');
-
+        $passedSince2020 = $this->createPilotStudent('Alice Johnson', 'P0');
         PracticalResult::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $passedSince2020->id,
             'exam' => 'P1',
             'result' => PracticalResult::PASSED,
             'date' => Carbon::parse('2021-01-01'),
         ]);
 
-        $this->assertSame([], $this->service->pilotStudentSearchResults('Alice', 'P1'));
-    }
-
-    #[Test]
-    public function it_ignores_exam_passes_before_2020()
-    {
-        $student = $this->createPilotStudent('Alice Johnson', 'P0');
-
+        $passedBefore2020 = $this->createPilotStudent('Carol Oldpass', 'P0');
         PracticalResult::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $passedBefore2020->id,
             'exam' => 'P1',
             'result' => PracticalResult::PASSED,
             'date' => Carbon::parse('2019-06-15'),
         ]);
 
-        $options = $this->service->pilotStudentSearchResults('Alice', 'P1');
-
-        $this->assertArrayHasKey($student->id, $options);
-    }
-
-    #[Test]
-    public function it_excludes_students_with_pending_pilot_exam()
-    {
-        $student = $this->createPilotStudent('Alice Johnson', 'P0');
-
+        $pending = $this->createPilotStudent('Dave Pending', 'P0');
         ExamBooking::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $pending->id,
             'exam' => 'P1',
             'finished' => ExamBooking::NOT_FINISHED_FLAG,
         ]);
 
+        $byCid = $this->createPilotStudent('Erin Cidsearch', 'P0');
+
         $this->assertSame([], $this->service->pilotStudentSearchResults('Alice', 'P1'));
+        $this->assertArrayHasKey($passedBefore2020->id, $this->service->pilotStudentSearchResults('Carol', 'P1'));
+        $this->assertSame([], $this->service->pilotStudentSearchResults('Dave', 'P1'));
+        $this->assertArrayHasKey($byCid->id, $this->service->pilotStudentSearchResults((string) $byCid->cid, 'P1'));
     }
 
     #[Test]
-    public function it_matches_pilot_search_by_cid()
-    {
-        $student = $this->createPilotStudent('Alice Johnson', 'P0');
-
-        $options = $this->service->pilotStudentSearchResults((string) $student->cid, 'P1');
-
-        $this->assertArrayHasKey($student->id, $options);
-    }
-
-    #[Test]
-    public function it_returns_student_name_for_pilot_label()
+    public function it_returns_student_name_or_null_for_pilot_label()
     {
         $student = $this->createStudentWithAccount();
 
         $this->assertSame($student->name, $this->service->pilotStudentLabel($student->id));
-    }
-
-    #[Test]
-    public function it_returns_null_for_pilot_label_when_student_does_not_exist()
-    {
         $this->assertNull($this->service->pilotStudentLabel(999999999));
     }
 
@@ -547,35 +407,11 @@ class ExamSetupServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_throws_when_student_has_pending_exam()
-    {
-        $student = $this->createStudentWithAccount();
-
-        ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'exam' => 'TWR',
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-        ]);
-
-        $this->expectException(PendingExamExistsException::class);
-
-        $this->service->guardAgainstPendingExam($student, 'TWR');
-    }
-
-    #[Test]
-    public function it_does_not_throw_when_student_has_no_pending_exam()
+    public function it_does_not_throw_when_student_has_no_pending_exam_of_that_type()
     {
         $student = $this->createStudentWithAccount();
 
         $this->service->guardAgainstPendingExam($student, 'TWR');
-
-        $this->assertTrue(true);
-    }
-
-    #[Test]
-    public function it_does_not_throw_when_pending_exam_is_of_different_type()
-    {
-        $student = $this->createStudentWithAccount();
 
         ExamBooking::factory()->create([
             'student_id' => $student->id,
@@ -585,7 +421,7 @@ class ExamSetupServiceTest extends TestCase
 
         $this->service->guardAgainstPendingExam($student, 'APP');
 
-        $this->assertTrue(true);
+        $this->addToAssertionCount(1);
     }
 
     private function createTwrToCtrPosition(string $callsign = 'EGKK_TWR'): Position

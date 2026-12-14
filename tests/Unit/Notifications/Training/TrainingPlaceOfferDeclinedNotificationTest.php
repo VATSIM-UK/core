@@ -48,8 +48,15 @@ class TrainingPlaceOfferDeclinedNotificationTest extends TestCase
     }
 
     #[Test]
-    public function it_includes_discord_channel_in_via_if_channel_id_is_set(): void
+    public function it_includes_discord_channel_in_via_only_if_channel_id_is_set(): void
     {
+        // it omits discord channel in via if channel id is null or empty
+        $notification = new TrainingPlaceOfferDeclined($this->offer);
+
+        $channels = $notification->via($this->account);
+        $this->assertNotContains(DiscordNotificationChannel::class, $channels);
+
+        // it includes discord channel in via if channel id is set
         $this->offer->trainingPosition->update([
             'training_team_discord_channel_id' => '123456789',
         ]);
@@ -58,14 +65,5 @@ class TrainingPlaceOfferDeclinedNotificationTest extends TestCase
 
         $channels = $notification->via($this->account);
         $this->assertContains(DiscordNotificationChannel::class, $channels);
-    }
-
-    #[Test]
-    public function it_omits_discord_channel_in_via_if_channel_id_is_null_or_empty(): void
-    {
-        $notification = new TrainingPlaceOfferDeclined($this->offer);
-
-        $channels = $notification->via($this->account);
-        $this->assertNotContains(DiscordNotificationChannel::class, $channels);
     }
 }

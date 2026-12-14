@@ -12,7 +12,6 @@ use App\Models\Cts\PracticalExaminers;
 use App\Models\Mship\Account;
 use App\Notifications\Training\Exams\ExamCancelledByExaminerStudentNotification;
 use App\Notifications\Training\Exams\ExamSessionCancelledForCoExaminerNotification;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\View;
 use Livewire\Livewire;
@@ -22,8 +21,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class ExamsOverviewTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     #[Test]
     public function it_loads_if_authorised()
     {
@@ -43,98 +40,48 @@ class ExamsOverviewTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function test_can_see_exam_when_assigned_as_primary_examiner()
+    public function test_can_see_and_conduct_exams_when_assigned_as_any_examiner()
     {
         $this->panelUser->givePermissionTo('training.exams.access');
 
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
+        $exams = [];
+        foreach (['senior', 'other', 'trainee'] as $column) {
+            $student = Account::factory()->createQuietly();
+            $studentMember = Member::factory()->forAccount($student)->create();
 
-        $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'student_id' => $studentMember->id]);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
+            $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'student_id' => $studentMember->id]);
+            $exam->examiners()->create([
+                'examid' => $exam->id,
+                $column => $this->panelUser->member->id,
+            ]);
 
-        Livewire::actingAs($this->panelUser)
+            $exams[$column] = $exam;
+        }
+
+        $component = Livewire::actingAs($this->panelUser)
             ->test(AcceptedExamsTable::class)
-            ->assertSuccessful()
-            ->assertSee($exam->student->cid)
-            ->assertSee($exam->position_1)
-            ->assertTableActionEnabled('Conduct', $exam);
+            ->assertSuccessful();
+
+        foreach ($exams as $exam) {
+            $component->assertSee($exam->student->cid)
+                ->assertSee($exam->position_1)
+                ->assertTableActionEnabled('Conduct', $exam);
+        }
+
+        $component
+            ->assertTableActionHasUrl('Conduct', ConductExam::getUrl(['examId' => $exams['senior']->id]), $exams['senior'])
+            ->callTableAction('Conduct', $exams['senior']);
     }
 
     #[Test]
-    public function test_can_see_exam_when_assigned_as_other_examiner()
+    public function test_primary_examiner_can_cancel_accepted_exam_from_accepted_table_and_notify_co_examiner(): void
     {
-        $this->panelUser->givePermissionTo('training.exams.access');
-
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
-
-        $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'student_id' => $studentMember->id]);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'other' => $this->panelUser->member->id,
-        ]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(AcceptedExamsTable::class)
-            ->assertSuccessful()
-            ->assertSee($exam->student->cid)
-            ->assertSee($exam->position_1)
-            ->assertTableActionEnabled('Conduct', $exam);
-    }
-
-    #[Test]
-    public function test_can_see_exam_when_assigned_as_trainee_examiner()
-    {
-        $this->panelUser->givePermissionTo('training.exams.access');
-
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
-
-        $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'student_id' => $studentMember->id]);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'trainee' => $this->panelUser->member->id,
-        ]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(AcceptedExamsTable::class)
-            ->assertSuccessful()
-            ->assertSee($exam->student->cid)
-            ->assertSee($exam->position_1)
-            ->assertTableActionEnabled('Conduct', $exam);
-    }
-
-    #[Test]
-    public function test_redirects_to_conduct_page_when_conducting_exam()
-    {
-        $this->panelUser->givePermissionTo('training.exams.access');
-
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
-
-        $exam = ExamBooking::factory()->create(['taken' => 1, 'finished' => ExamBooking::NOT_FINISHED_FLAG, 'student_id' => $studentMember->id]);
-        $exam->examiners()->create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-        ]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(AcceptedExamsTable::class)
-            ->assertTableActionHasUrl('Conduct', ConductExam::getUrl(['examId' => $exam->id]), $exam)
-            ->callTableAction('Conduct', $exam);
-    }
-
-    #[Test]
-    public function test_primary_examiner_can_cancel_accepted_exam_from_accepted_table(): void
-    {
-        Notification::fake();
         $this->panelUser->givePermissionTo(['training.exams.access', 'training.exams.conduct.twr']);
 
-        $student = Account::factory()->create([
+        $coExaminer = Account::factory()->createQuietly();
+        Member::factory()->forAccount($coExaminer)->create();
+
+        $student = Account::factory()->createQuietly([
             'name_first' => 'Alex',
             'name_last' => 'Student',
         ]);
@@ -161,9 +108,10 @@ class ExamsOverviewTest extends BaseTrainingPanelTestCase
             'booked' => 1,
         ]);
 
-        $exam->examiners()->create([
+        PracticalExaminers::create([
             'examid' => $exam->id,
             'senior' => $this->panelUser->member->id,
+            'other' => $coExaminer->member->id,
         ]);
 
         $reason = 'Unforeseen circumstances.';
@@ -204,50 +152,7 @@ class ExamsOverviewTest extends BaseTrainingPanelTestCase
                     && str_contains($html, 'remain in the system');
             },
         );
-    }
 
-    #[Test]
-    public function test_cancelling_accepted_exam_from_accepted_table_notifies_co_examiner(): void
-    {
-        Notification::fake();
-        $this->panelUser->givePermissionTo(['training.exams.access', 'training.exams.conduct.twr']);
-
-        $coExaminer = Account::factory()->create();
-        Member::factory()->forAccount($coExaminer)->create();
-
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
-
-        $exam = ExamBooking::factory()->create([
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'student_id' => $studentMember->id,
-            'exam' => 'TWR',
-        ]);
-
-        ExamSetup::create([
-            'rts_id' => 1,
-            'student_id' => $studentMember->id,
-            'position_1' => 'EGKK_TWR',
-            'exam' => 'TWR',
-            'bookid' => $exam->id,
-            'booked' => 1,
-        ]);
-
-        PracticalExaminers::create([
-            'examid' => $exam->id,
-            'senior' => $this->panelUser->member->id,
-            'other' => $coExaminer->member->id,
-        ]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(AcceptedExamsTable::class)
-            ->callTableAction('CancelExam', $exam, [
-                'reason' => 'Examiner unavailable.',
-            ])
-            ->assertHasNoTableActionErrors();
-
-        Notification::assertSentTo($student, ExamCancelledByExaminerStudentNotification::class);
         Notification::assertSentTo($coExaminer, ExamSessionCancelledForCoExaminerNotification::class);
         Notification::assertNotSentTo($this->panelUser, ExamSessionCancelledForCoExaminerNotification::class);
     }

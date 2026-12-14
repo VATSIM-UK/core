@@ -10,7 +10,6 @@ use App\Filament\Admin\Resources\Achievements\Pages\ListAchievements;
 use App\Models\Mship\Account;
 use App\Models\Mship\Achievement;
 use Filament\Actions\Testing\TestAction;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -18,23 +17,17 @@ use Tests\Feature\Admin\BaseAdminTestCase;
 
 class AchievementResourceTest extends BaseAdminTestCase
 {
-    use DatabaseTransactions;
-
-    public function test_admin_can_access_achievement_index_page()
-    {
-        $this->actingAsAdminUser('achievements.view');
-
-        $this->get(AchievementResource::getUrl('index'))
-            ->assertSuccessful();
-
-    }
-
-    public function test_it_cannot_access_achievement_index_page_without_permission()
+    public function test_achievement_index_page_requires_view_permission()
     {
         $this->actingAsAdminUser();
 
         $this->get(AchievementResource::getUrl('index'))
             ->assertForbidden();
+
+        $this->actingAsAdminUser('achievements.view');
+
+        $this->get(AchievementResource::getUrl('index'))
+            ->assertSuccessful();
     }
 
     public function test_create_action_is_visible_to_users_with_permission()
@@ -45,8 +38,9 @@ class AchievementResourceTest extends BaseAdminTestCase
             ->assertActionVisible('create');
     }
 
-    public function test_it_requires_name_description_and_image_to_create_achievement()
+    public function test_it_validates_and_creates_achievement()
     {
+        Storage::fake('public');
         $this->actingAsAdminUser('achievements.manage');
 
         Livewire::test(CreateAchievement::class)
@@ -57,13 +51,19 @@ class AchievementResourceTest extends BaseAdminTestCase
             ])
             ->call('create')
             ->assertHasFormErrors(['name' => 'required', 'description' => 'required', 'image' => 'required']);
-    }
 
-    public function test_it_can_create_achievement()
-    {
+        Livewire::test(CreateAchievement::class)
+            ->fillForm([
+                'name' => 'Test Achievement',
+                'description' => 'This is a test achievement.',
+                'image' => UploadedFile::fake()->create('achievement.svg', 10, 'image/svg+xml'),
+            ])
+            ->call('create')
+            ->assertHasFormErrors(['image']);
 
-        Storage::fake('public');
-        $this->actingAsAdminUser('achievements.manage');
+        $this->assertDatabaseMissing('mship_achievement', [
+            'name' => 'Test Achievement',
+        ]);
 
         Livewire::test(CreateAchievement::class)
             ->fillForm([
@@ -87,26 +87,7 @@ class AchievementResourceTest extends BaseAdminTestCase
         Storage::disk('public')->assertExists($achievement->image);
     }
 
-    public function test_it_rejects_svg_image_uploads()
-    {
-        Storage::fake('public');
-        $this->actingAsAdminUser('achievements.manage');
-
-        Livewire::test(CreateAchievement::class)
-            ->fillForm([
-                'name' => 'Test Achievement',
-                'description' => 'This is a test achievement.',
-                'image' => UploadedFile::fake()->create('achievement.svg', 10, 'image/svg+xml'),
-            ])
-            ->call('create')
-            ->assertHasFormErrors(['image']);
-
-        $this->assertDatabaseMissing('mship_achievement', [
-            'name' => 'Test Achievement',
-        ]);
-    }
-
-    public function test_view_permission_does_not_allow_edit_actions()
+    public function test_edit_page_requires_manage_permission()
     {
         $this->actingAsAdminUser('achievements.view');
 
@@ -114,19 +95,14 @@ class AchievementResourceTest extends BaseAdminTestCase
 
         $this->get(AchievementResource::getUrl('edit', ['record' => $achievement->id]))
             ->assertForbidden();
-    }
 
-    public function test_manage_permission_allows_edit_actions()
-    {
         $this->actingAsAdminUser('achievements.manage');
-
-        $achievement = Achievement::factory()->create();
 
         $this->get(AchievementResource::getUrl('edit', ['record' => $achievement->id]))
             ->assertSuccessful();
     }
 
-    public function test_edit_action()
+    public function test_it_can_edit_and_delete_achievement()
     {
         Storage::fake('public');
         $this->actingAsAdminUser('achievements.manage');
@@ -148,13 +124,6 @@ class AchievementResourceTest extends BaseAdminTestCase
             'name' => 'Updated Achievement',
             'updated_by' => auth()->user()->id,
         ]);
-    }
-
-    public function test_it_can_delete_achievement()
-    {
-        $this->actingAsAdminUser('achievements.manage');
-
-        $achievement = Achievement::factory()->create();
 
         Livewire::test(EditAchievement::class, ['record' => $achievement->id])
             ->callAction('delete')
@@ -178,20 +147,12 @@ class AchievementResourceTest extends BaseAdminTestCase
             ->assertActionHidden('award');
     }
 
-    public function test_award_action_is_visible_with_permission()
-    {
-        $this->actingAsAdminUser(['achievements.view', 'achievements.award']);
-
-        Livewire::test(ListAchievements::class)
-            ->assertActionVisible('award');
-    }
-
     public function test_it_can_award_achievement_to_multiple_accounts()
     {
         $this->actingAsAdminUser(['achievements.view', 'achievements.award']);
 
-        $firstAccount = Account::factory()->create();
-        $secondAccount = Account::factory()->create();
+        $firstAccount = Account::factory()->createQuietly();
+        $secondAccount = Account::factory()->createQuietly();
 
         $firstAchievement = Achievement::factory()->create();
         $secondAchievement = Achievement::factory()->create();
@@ -231,65 +192,39 @@ class AchievementResourceTest extends BaseAdminTestCase
         ]);
     }
 
-    public function test_awarding_an_already_awarded_achievement_does_not_create_duplicate()
+    public function test_re_awarding_an_achievement_does_not_duplicate_and_restores_a_removed_award()
     {
         $this->actingAsAdminUser(['achievements.view', 'achievements.award']);
 
-        $account = Account::factory()->create();
+        $account = Account::factory()->createQuietly();
         $achievement = Achievement::factory()->create();
 
-        // Award the achievement for the first time
-        Livewire::test(ListAchievements::class)
+        $award = fn () => Livewire::test(ListAchievements::class)
             ->callAction('award', [
                 'account_id' => [$account->id],
                 'achievements' => [$achievement->id],
             ])
             ->assertHasNoFormErrors();
 
-        // Attempt to award the same achievement again
-        Livewire::test(ListAchievements::class)
-            ->callAction('award', [
-                'account_id' => [$account->id],
-                'achievements' => [$achievement->id],
-            ])
-            ->assertHasNoFormErrors();
+        // Award the achievement for the first time, then again.
+        $award();
+        $award();
 
-        // Assert that only one record exists in the database
+        // Only one record exists in the database
         $this->assertDatabaseCount('mship_achievement_award', 1);
-    }
 
-    public function test_awarding_a_soft_deleted_achievement_restores_it()
-    {
-        $this->actingAsAdminUser(['achievements.view', 'achievements.award']);
+        // Soft delete the achievement award, then award it again
+        $existing = $account->achievementAwards()->where('achievement_id', $achievement->id)->first();
+        $existing->delete();
 
-        $account = Account::factory()->create();
-        $achievement = Achievement::factory()->create();
+        $award();
 
-        // Award the achievement for the first time
-        Livewire::test(ListAchievements::class)
-            ->callAction('award', [
-                'account_id' => [$account->id],
-                'achievements' => [$achievement->id],
-            ])
-            ->assertHasNoFormErrors();
-
-        // Soft delete the achievement award
-        $award = $account->achievementAwards()->where('achievement_id', $achievement->id)->first();
-        $award->delete();
-
-        // Attempt to award the same achievement again
-        Livewire::test(ListAchievements::class)
-            ->callAction('award', [
-                'account_id' => [$account->id],
-                'achievements' => [$achievement->id],
-            ])
-            ->assertHasNoFormErrors();
-
-        // Assert that the soft-deleted record has been restored
+        // The soft-deleted record has been restored
         $this->assertDatabaseHas('mship_achievement_award', [
-            'id' => $award->id,
+            'id' => $existing->id,
             'deleted_at' => null,
         ]);
+        $this->assertDatabaseCount('mship_achievement_award', 1);
     }
 
     public function test_awarded_members_page_only_shows_members_who_have_been_awarded_the_achievement()
@@ -299,8 +234,8 @@ class AchievementResourceTest extends BaseAdminTestCase
         $achievement = Achievement::factory()->create();
         $otherAchievement = Achievement::factory()->create();
 
-        $awardedAccount = Account::factory()->create();
-        $notAwardedAccount = Account::factory()->create();
+        $awardedAccount = Account::factory()->createQuietly();
+        $notAwardedAccount = Account::factory()->createQuietly();
 
         // Award the achievement to one account
         $awardedAccount->achievementAwards()->create([
@@ -326,7 +261,7 @@ class AchievementResourceTest extends BaseAdminTestCase
         $this->actingAsAdminUser(['achievements.view', 'achievements.award']);
 
         $achievement = Achievement::factory()->create();
-        $account = Account::factory()->create();
+        $account = Account::factory()->createQuietly();
 
         // Award the achievement to the account
         $award = $account->achievementAwards()->create([

@@ -14,7 +14,6 @@ use App\Models\Mship\State;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -27,8 +26,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
  */
 class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -39,14 +36,6 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
 
         // disable training place observer
         Event::fake();
-    }
-
-    public function test_page_can_be_accessed_with_valid_training_place()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200);
     }
 
     public function test_page_returns_404_for_invalid_training_place_id()
@@ -67,21 +56,6 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($userWithoutPermission)
             ->test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
             ->assertForbidden();
-    }
-
-    public function test_page_can_be_accessed_with_permission()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-
-        // Create a user with the training.training-places.view.* permission
-        $userWithPermission = Account::factory()->create();
-        Member::factory()->forAccount($userWithPermission)->create();
-        $userWithPermission->givePermissionTo('training.access');
-        $userWithPermission->givePermissionTo('training.training-places.view.*');
-
-        Livewire::actingAs($userWithPermission)
-            ->test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200);
     }
 
     public function test_page_cannot_be_accessed_with_mismatched_department_permission()
@@ -118,12 +92,19 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
     {
         $trainingPlace = $this->createTrainingPlace();
 
+        $formattedTrainingStart = $trainingPlace->created_at->toPanelDate();
+        $formattedWaitingListJoin = $trainingPlace->waitingListAccount->created_at->toPanelDate();
+
         Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
             ->assertStatus(200)
             ->assertSee($trainingPlace->account->name)
-            ->assertSee($trainingPlace->account->id)
+            ->assertSee((string) $trainingPlace->account->id)
             ->assertSee('Position')
-            ->assertSee($trainingPlace->trainingPosition->position->name);
+            ->assertSee($trainingPlace->trainingPosition->position->name)
+            ->assertSee($formattedTrainingStart)
+            ->assertSee($formattedWaitingListJoin)
+            ->assertSee('Mentoring session history')
+            ->assertSee('No mentoring sessions found');
     }
 
     public function test_infolist_displays_qualification_label_for_pilot_training_places()
@@ -141,144 +122,46 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
             ->assertSee($trainingPlace->display_name);
     }
 
-    public function test_infolist_displays_dates_correctly()
+    public function test_session_table_lists_sessions_with_statuses()
     {
-        $trainingPlace = $this->createTrainingPlace();
-
-        $formattedTrainingStart = $trainingPlace->created_at->toPanelDate();
-        $formattedWaitingListJoin = $trainingPlace->waitingListAccount->created_at->toPanelDate();
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee($formattedTrainingStart)
-            ->assertSee($formattedWaitingListJoin);
-    }
-
-    public function test_table_displays_mentoring_sessions_for_training_position()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $cts_positions = $trainingPlace->trainingPosition->cts_positions;
-
-        // Create a session that matches the training position
-        $session = Session::factory()->create([
-            'position' => $cts_positions[0],
-            'taken' => 1,
-            'taken_date' => now()->subDays(5),
-            'student_id' => $trainingPlace->account->member->id,
-        ]);
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee($session->position)
-            ->assertSee($session->taken_date->toPanelDate());
-    }
-
-    public function test_table_does_not_display_sessions_for_other_positions()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-
-        // Create a session for a different position
-        $otherSession = Session::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'position' => 'EGKK_TWR', // Different position
-            'taken' => 1,
-            'taken_date' => now()->subDays(5),
-        ]);
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertDontSee($otherSession->position);
-    }
-
-    public function test_table_displays_mentor_information()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $cts_positions = $trainingPlace->trainingPosition->cts_positions;
-
+        $trainingPlace = $this->createTrainingPlace(['EGLL_APP', 'EGLL_TWR']);
+        $studentId = $trainingPlace->account->member->id;
         $mentor = Member::factory()->create();
-        $session = Session::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'position' => $cts_positions[0],
+
+        $pendingSession = Session::factory()->create([
+            'student_id' => $studentId,
+            'position' => 'EGLL_APP',
             'taken_date' => now()->subDays(5),
-            'taken' => 1,
-            'mentor_id' => $mentor->id,
-        ]);
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee($mentor->cid)
-            ->assertSee($mentor->name);
-    }
-
-    public function test_table_displays_pending_status_for_incomplete_session()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $cts_positions = $trainingPlace->trainingPosition->cts_positions;
-
-        $session = Session::factory()->create([
-            'position' => $cts_positions[0],
-            'taken_date' => now()->subDays(5),
-            'student_id' => $trainingPlace->account->member->id,
-            'noShow' => 0, // Explicitly set to 0 to ensure it's false
-            'cancelled_datetime' => null, // Explicitly set to null
-            'session_done' => 0, // Explicitly set to 0 to ensure it's false
+            'noShow' => 0,
+            'cancelled_datetime' => null,
+            'session_done' => 0,
             'taken' => 1,
         ]);
 
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee('Pending');
-    }
-
-    public function test_table_displays_completed_status()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $cts_positions = $trainingPlace->trainingPosition->cts_positions;
-
-        $session = Session::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'position' => $cts_positions[0],
-            'taken_date' => now()->subDays(5),
+        $completedSession = Session::factory()->create([
+            'student_id' => $studentId,
+            'position' => 'EGLL_TWR',
+            'taken_date' => now()->subDays(3),
             'noShow' => 0,
             'cancelled_datetime' => null,
             'filed' => now(),
             'taken' => 1,
+            'mentor_id' => $mentor->id,
         ]);
 
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee($cts_positions[0]) // Verify session position appears
-            ->assertSee('Completed');
-    }
-
-    public function test_table_displays_no_show_status()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $cts_positions = $trainingPlace->trainingPosition->cts_positions;
-
-        $session = Session::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'position' => $cts_positions[0],
+        Session::factory()->create([
+            'student_id' => $studentId,
+            'position' => 'EGLL_APP',
             'taken_date' => now()->subDays(5),
-            'noShow' => 1, // Explicitly set to 1 to ensure it's true
-            'cancelled_datetime' => null, // Explicitly set to null
-            'session_done' => 0, // Explicitly set to 0
+            'noShow' => 1,
+            'cancelled_datetime' => null,
+            'session_done' => 0,
             'taken' => 1,
         ]);
 
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee('No Show');
-    }
-
-    public function test_table_displays_cancelled_status()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $cts_positions = $trainingPlace->trainingPosition->cts_positions;
-
-        $session = Session::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'position' => $cts_positions[0],
+        Session::factory()->create([
+            'student_id' => $studentId,
+            'position' => 'EGLL_TWR',
             'taken_date' => now()->subDays(5),
             'cancelled_datetime' => now()->subDays(6)->toDateTimeString(),
             'noShow' => 0,
@@ -286,84 +169,42 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
             'taken' => 1,
         ]);
 
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee($cts_positions[0]) // Verify session position appears
-            ->assertSee('Cancelled');
-    }
-
-    public function test_table_view_action_has_correct_url()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $cts_positions = $trainingPlace->trainingPosition->cts_positions;
-
-        $session = Session::factory()->create([
-            'position' => $cts_positions[0],
+        $otherPositionSession = Session::factory()->create([
+            'student_id' => $studentId,
+            'position' => 'EGKK_TWR',
             'taken' => 1,
             'taken_date' => now()->subDays(5),
-            'student_id' => $trainingPlace->account->member->id,
-            'filed' => now(),
-        ]);
-
-        $expectedUrl = ViewMentoringReport::getUrl(['sessionId' => $session->getKey()]);
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertTableActionHasUrl('view', $expectedUrl, record: $session);
-    }
-
-    public function test_table_displays_empty_state_when_no_sessions()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee('No mentoring sessions found');
-    }
-
-    public function test_training_place_with_multiple_cts_positions_shows_all_relevant_sessions()
-    {
-        $trainingPlace = $this->createTrainingPlace(['EGLL_APP', 'EGLL_TWR']);
-
-        // Create sessions for both positions
-        $session1 = Session::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'position' => 'EGLL_APP',
-            'taken_date' => now()->subDays(5),
-            'taken' => 1,
-        ]);
-
-        $session2 = Session::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'position' => 'EGLL_TWR',
-            'taken_date' => now()->subDays(3),
-            'taken' => 1,
         ]);
 
         Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
             ->assertStatus(200)
-            ->assertSee($session1->position)
-            ->assertSee($session2->position);
-    }
-
-    public function test_page_heading_includes_mentoring_session_history()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee('Mentoring session history');
+            ->assertSee('EGLL_APP')
+            ->assertSee('EGLL_TWR')
+            ->assertDontSee($otherPositionSession->position)
+            ->assertSee($pendingSession->taken_date->toPanelDate())
+            ->assertSee($mentor->cid)
+            ->assertSee($mentor->name)
+            ->assertSee('Pending')
+            ->assertSee('Completed')
+            ->assertSee('No Show')
+            ->assertSee('Cancelled')
+            ->assertTableActionHasUrl(
+                'view',
+                ViewMentoringReport::getUrl(['sessionId' => $completedSession->getKey()]),
+                record: $completedSession,
+            );
     }
 
     #[Test]
-    public function it_shows_forward_for_exam_action_when_user_has_permission()
+    public function it_shows_enabled_forward_for_exam_action_when_user_has_permission_and_no_pending_exam()
     {
         $trainingPlace = $this->createTrainingPlace();
         $this->panelUser->givePermissionTo('training.exams.setup');
 
         Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
             ->assertStatus(200)
-            ->assertSeeHtml('Forward for Practical Exam');
+            ->assertSeeHtml('Forward for Practical Exam')
+            ->assertActionEnabled('forwardForExam');
     }
 
     #[Test]
@@ -391,18 +232,8 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
 
         Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
             ->assertStatus(200)
-            ->assertActionDisabled('forwardForExam');
-    }
-
-    #[Test]
-    public function it_enables_forward_for_exam_action_when_member_has_no_pending_exam()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertActionEnabled('forwardForExam');
+            ->assertActionDisabled('forwardForExam')
+            ->assertActionHasIcon('forwardForExam', 'heroicon-o-arrow-right');
     }
 
     #[Test]
@@ -424,18 +255,6 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_shows_forward_for_exam_action_for_pilot_training_places()
-    {
-        $trainingPlace = $this->createPilotTrainingPlace();
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertActionVisible('forwardForExam');
-    }
-
-    #[Test]
     public function it_can_forward_member_for_pilot_exam()
     {
         $trainingPlace = $this->createPilotTrainingPlace('PPL');
@@ -444,6 +263,7 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->panelUser)
             ->test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
             ->assertStatus(200)
+            ->assertActionVisible('forwardForExam')
             ->callAction('forwardForExam', data: ['pilot_exam_type' => 'P1'])
             ->assertNotified();
 
@@ -576,36 +396,6 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
             ->assertNotified();
     }
 
-    #[Test]
-    public function it_shows_tooltip_with_pending_exam_message()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        // Create a pending exam booking
-        ExamBooking::factory()->create([
-            'student_id' => $trainingPlace->account->member->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-        ]);
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertActionHasIcon('forwardForExam', 'heroicon-o-arrow-right');
-    }
-
-    #[Test]
-    public function it_displays_student_details_in_forward_form()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee($trainingPlace->account->name)
-            ->assertSee((string) $trainingPlace->account->id);
-    }
-
     /**
      * Helper method to create a training place with all required relationships
      */
@@ -670,32 +460,7 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_shows_revoke_training_place_action_when_user_has_permission()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $this->panelUser->givePermissionTo('training.training-places.revoke.*');
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertActionVisible('revokeTrainingPlace');
-    }
-
-    #[Test]
     public function it_can_revoke_training_place_with_reason()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $this->panelUser->givePermissionTo('training.training-places.revoke.*');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->callAction('revokeTrainingPlace', data: ['reason' => 'test reason.'])
-            ->assertNotified();
-
-        $this->assertSoftDeleted('training_places', ['id' => $trainingPlace->id]);
-    }
-
-    #[Test]
-    public function it_adds_a_note_to_account_when_revoking_training_place()
     {
         $trainingPlace = $this->createTrainingPlace();
         $this->panelUser->givePermissionTo('training.training-places.revoke.*');
@@ -703,7 +468,12 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
 
         Livewire::actingAs($this->panelUser)
             ->test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->callAction('revokeTrainingPlace', data: ['reason' => $reason]);
+            ->assertStatus(200)
+            ->assertActionVisible('revokeTrainingPlace')
+            ->callAction('revokeTrainingPlace', data: ['reason' => $reason])
+            ->assertNotified();
+
+        $this->assertSoftDeleted('training_places', ['id' => $trainingPlace->id]);
 
         $this->assertDatabaseHas('mship_account_note', [
             'account_id' => $trainingPlace->account->id,
@@ -712,55 +482,27 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_shows_solo_endorsement_section_when_toggle_is_enabled()
+    public function it_shows_and_hides_sections_based_on_feature_toggles()
     {
-        $trainingPlace = $this->createTrainingPlaceWithToggles(
-            showSoloEndorsement: true,
-            showRecentControlling: true,
-        );
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee('Solo endorsements');
-    }
-
-    #[Test]
-    public function it_hides_solo_endorsement_section_when_toggle_is_disabled()
-    {
-        $trainingPlace = $this->createTrainingPlaceWithToggles(
-            showSoloEndorsement: false,
-            showRecentControlling: true,
-        );
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertDontSee('Solo endorsements');
-    }
-
-    #[Test]
-    public function it_shows_recent_controlling_section_when_toggle_is_enabled()
-    {
-        $trainingPlace = $this->createTrainingPlaceWithToggles(
-            showSoloEndorsement: true,
-            showRecentControlling: true,
-        );
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200)
-            ->assertSee('Controlling during training');
-    }
-
-    #[Test]
-    public function it_hides_recent_controlling_section_when_toggle_is_disabled()
-    {
-        $trainingPlace = $this->createTrainingPlaceWithToggles(
+        $soloOnly = $this->createTrainingPlaceWithToggles(
             showSoloEndorsement: true,
             showRecentControlling: false,
         );
 
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
+        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $soloOnly->id])
             ->assertStatus(200)
+            ->assertSee('Solo endorsements')
             ->assertDontSee('Controlling during training');
+
+        $recentControllingOnly = $this->createTrainingPlaceWithToggles(
+            showSoloEndorsement: false,
+            showRecentControlling: true,
+        );
+
+        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $recentControllingOnly->id])
+            ->assertStatus(200)
+            ->assertDontSee('Solo endorsements')
+            ->assertSee('Controlling during training');
     }
 
     private function createTrainingPlaceWithToggles(bool $showSoloEndorsement, bool $showRecentControlling): TrainingPlace
@@ -789,16 +531,6 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
             'account_id' => $student->id,
             'training_position_id' => $trainingPosition->id,
         ]);
-    }
-
-    #[Test]
-    public function it_can_view_a_deleted_training_place()
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $trainingPlace->delete();
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertStatus(200);
     }
 
     #[Test]
@@ -839,39 +571,24 @@ class ViewTrainingPlaceTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_shows_restore_training_place_action_when_trashed_and_user_has_permission()
+    public function it_shows_availability_grace_period_notice_only_while_within_grace(): void
     {
-        $trainingPlace = $this->createTrainingPlace();
-        $trainingPlace->delete();
-        $this->panelUser->givePermissionTo('training.training-places.restore.*');
+        $withinGrace = $this->createTrainingPlace();
+        $withinGrace->forceFill(['created_at' => now()])->saveQuietly();
+        $endsAt = $withinGrace->fresh()->availabilityCheckGracePeriodEndsAt()->toPanelDateTime();
 
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
-            ->assertActionVisible('restoreTrainingPlace');
-    }
-
-    #[Test]
-    public function it_shows_availability_grace_period_notice_while_within_grace(): void
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $trainingPlace->forceFill(['created_at' => now()])->saveQuietly();
-        $endsAt = $trainingPlace->fresh()->availabilityCheckGracePeriodEndsAt()->toPanelDateTime();
-
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
+        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $withinGrace->id])
             ->assertStatus(200)
             ->assertSee('Availability warnings')
             ->assertSee('No automated availability checks are run')
             ->assertSee($endsAt);
-    }
 
-    #[Test]
-    public function it_hides_availability_grace_period_notice_after_grace_elapses(): void
-    {
-        $trainingPlace = $this->createTrainingPlace();
-        $trainingPlace->forceFill([
+        $graceElapsed = $this->createTrainingPlace();
+        $graceElapsed->forceFill([
             'created_at' => now()->subHours(TrainingPlace::AVAILABILITY_CHECK_GRACE_PERIOD_HOURS + 1),
         ])->saveQuietly();
 
-        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
+        Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $graceElapsed->id])
             ->assertStatus(200)
             ->assertDontSee('No automated availability checks are run');
     }

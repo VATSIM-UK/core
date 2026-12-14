@@ -76,138 +76,41 @@ class ExamResultRepositoryTest extends TestCase
     }
 
     #[Test]
-    public function it_filters_exam_history_by_exam_levels_collection()
+    public function it_filters_exam_history_by_levels()
     {
-        $examLevels = collect(['OBS', 'TWR']);
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
+        // Subset of levels
+        $query = $this->repository->getExamHistoryQueryForLevels(collect(['OBS', 'TWR']));
         $results = $query->get();
 
-        // Should only return OBS and TWR results from our test data
-        $obsResults = $results->where('exam', 'OBS');
-        $twrResults = $results->where('exam', 'TWR');
-        $appResults = $results->where('exam', 'APP');
-        $ctrResults = $results->where('exam', 'CTR');
+        $this->assertGreaterThanOrEqual(1, $results->where('exam', 'OBS')->count(), 'Should contain at least 1 OBS result');
+        $this->assertGreaterThanOrEqual(1, $results->where('exam', 'TWR')->count(), 'Should contain at least 1 TWR result');
+        $this->assertEquals(0, $results->where('exam', 'APP')->count(), 'Should contain no APP results');
+        $this->assertEquals(0, $results->where('exam', 'CTR')->count(), 'Should contain no CTR results');
 
-        $this->assertGreaterThanOrEqual(1, $obsResults->count(), 'Should contain at least 1 OBS result');
-        $this->assertGreaterThanOrEqual(1, $twrResults->count(), 'Should contain at least 1 TWR result');
-        $this->assertEquals(0, $appResults->count(), 'Should contain no APP results');
-        $this->assertEquals(0, $ctrResults->count(), 'Should contain no CTR results');
-    }
+        // No levels
+        $this->assertCount(0, $this->repository->getExamHistoryQueryForLevels(collect([]))->get());
 
-    #[Test]
-    public function it_returns_empty_query_when_no_exam_levels()
-    {
-        $examLevels = collect([]); // No exam levels
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-        $results = $query->get();
-
-        // Should return no results
-        $this->assertCount(0, $results);
-    }
-
-    #[Test]
-    public function it_returns_all_exams_when_all_levels_provided()
-    {
-        $examLevels = collect(['OBS', 'TWR', 'APP', 'CTR']);
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-        $results = $query->get();
-
-        // Should return all 4 exam types from our test data
+        // All levels
+        $results = $this->repository->getExamHistoryQueryForLevels(collect(['OBS', 'TWR', 'APP', 'CTR']))->get();
         $this->assertTrue($results->contains('exam', 'OBS'), 'Should contain OBS results');
         $this->assertTrue($results->contains('exam', 'TWR'), 'Should contain TWR results');
         $this->assertTrue($results->contains('exam', 'APP'), 'Should contain APP results');
         $this->assertTrue($results->contains('exam', 'CTR'), 'Should contain CTR results');
-
-        // Verify we have at least our 4 test results
         $this->assertGreaterThanOrEqual(4, $results->count(), 'Should contain at least 4 results');
-    }
 
-    #[Test]
-    public function it_accepts_collection_of_exam_levels()
-    {
-        $examLevels = collect(['OBS', 'TWR']);
+        // Single level
+        $results = $this->repository->getExamHistoryQueryForLevels(collect(['CTR']))->get();
+        $this->assertEquals(0, $results->where('exam', 'OBS')->count(), 'Should contain no OBS results');
+        $this->assertEquals(0, $results->where('exam', 'TWR')->count(), 'Should contain no TWR results');
+        $this->assertEquals(0, $results->where('exam', 'APP')->count(), 'Should contain no APP results');
+        $this->assertGreaterThanOrEqual(1, $results->where('exam', 'CTR')->count(), 'Should contain at least 1 CTR result');
 
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-        $results = $query->get();
+        // Invalid levels
+        $this->assertCount(0, $this->repository->getExamHistoryQueryForLevels(collect(['INVALID', 'NONEXISTENT']))->get());
 
-        // Should only return OBS and TWR results from our test data
-        $obsResults = $results->where('exam', 'OBS');
-        $twrResults = $results->where('exam', 'TWR');
-        $appResults = $results->where('exam', 'APP');
-        $ctrResults = $results->where('exam', 'CTR');
-
-        $this->assertGreaterThanOrEqual(1, $obsResults->count(), 'Should contain at least 1 OBS result');
-        $this->assertGreaterThanOrEqual(1, $twrResults->count(), 'Should contain at least 1 TWR result');
-        $this->assertEquals(0, $appResults->count(), 'Should contain no APP results');
-        $this->assertEquals(0, $ctrResults->count(), 'Should contain no CTR results');
-    }
-
-    #[Test]
-    public function it_filters_single_exam_level()
-    {
-        $examLevels = collect(['CTR']);
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-        $results = $query->get();
-
-        // Should return only CTR results from our test data
-        $obsResults = $results->where('exam', 'OBS');
-        $twrResults = $results->where('exam', 'TWR');
-        $appResults = $results->where('exam', 'APP');
-        $ctrResults = $results->where('exam', 'CTR');
-
-        $this->assertEquals(0, $obsResults->count(), 'Should contain no OBS results');
-        $this->assertEquals(0, $twrResults->count(), 'Should contain no TWR results');
-        $this->assertEquals(0, $appResults->count(), 'Should contain no APP results');
-        $this->assertGreaterThanOrEqual(1, $ctrResults->count(), 'Should contain at least 1 CTR result');
-    }
-
-    #[Test]
-    public function it_includes_proper_relationships_in_query()
-    {
-        $examLevels = collect(['TWR']);
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-
-        // Verify that the query includes the expected relationships
-        $this->assertArrayHasKey('student', $query->getEagerLoads());
-        $this->assertArrayHasKey('examBooking', $query->getEagerLoads());
-    }
-
-    #[Test]
-    public function it_returns_builder_instance()
-    {
-        $examLevels = collect(['OBS']);
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-
-        $this->assertInstanceOf(\Illuminate\Database\Eloquent\Builder::class, $query);
-    }
-
-    #[Test]
-    public function it_handles_empty_exam_levels_collection()
-    {
-        $examLevels = collect([]);
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-        $results = $query->get();
-
-        // Should return no results
-        $this->assertCount(0, $results);
-    }
-
-    #[Test]
-    public function it_handles_invalid_exam_levels()
-    {
-        $examLevels = collect(['INVALID', 'NONEXISTENT']);
-
-        $query = $this->repository->getExamHistoryQueryForLevels($examLevels);
-        $results = $query->get();
-
-        // Should return no results since none of the levels match existing exam types
-        $this->assertCount(0, $results);
+        // Eager loads
+        $eagerLoads = $this->repository->getExamHistoryQueryForLevels(collect(['TWR']))->getEagerLoads();
+        $this->assertArrayHasKey('student', $eagerLoads);
+        $this->assertArrayHasKey('examBooking', $eagerLoads);
     }
 }

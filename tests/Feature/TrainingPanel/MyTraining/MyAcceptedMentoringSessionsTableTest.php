@@ -9,7 +9,6 @@ use App\Livewire\Training\MyAcceptedMentoringSessionsTable;
 use App\Models\Cts\Member;
 use App\Models\Cts\Session;
 use App\Models\Mship\Account;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\CalendarLinks\Link;
@@ -17,8 +16,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MyAcceptedMentoringSessionsTableTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $studentAccount;
 
     protected Member $studentMember;
@@ -54,24 +51,7 @@ class MyAcceptedMentoringSessionsTableTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function member_with_training_access_can_view_the_table(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAcceptedMentoringSessionsTable::class)
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function it_shows_accepted_sessions_for_the_authenticated_member(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAcceptedMentoringSessionsTable::class)
-            ->assertSuccessful()
-            ->assertCanSeeTableRecords([$this->acceptedSession]);
-    }
-
-    #[Test]
-    public function it_excludes_sessions_for_other_students(): void
+    public function it_lists_only_active_accepted_sessions_for_the_member(): void
     {
         $otherAccount = Account::factory()->create();
         $otherMember = Member::factory()->forAccount($otherAccount)->create();
@@ -89,16 +69,6 @@ class MyAcceptedMentoringSessionsTableTest extends BaseTrainingPanelTestCase
             'noShow' => 0,
         ]);
 
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAcceptedMentoringSessionsTable::class)
-            ->assertSuccessful()
-            ->assertCanSeeTableRecords([$this->acceptedSession])
-            ->assertCanNotSeeTableRecords([$otherSession]);
-    }
-
-    #[Test]
-    public function it_excludes_cancelled_sessions(): void
-    {
         $cancelledSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
@@ -112,16 +82,6 @@ class MyAcceptedMentoringSessionsTableTest extends BaseTrainingPanelTestCase
             'noShow' => 0,
         ]);
 
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAcceptedMentoringSessionsTable::class)
-            ->assertSuccessful()
-            ->assertCanSeeTableRecords([$this->acceptedSession])
-            ->assertCanNotSeeTableRecords([$cancelledSession]);
-    }
-
-    #[Test]
-    public function it_excludes_filed_sessions(): void
-    {
         $filedSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
@@ -135,16 +95,6 @@ class MyAcceptedMentoringSessionsTableTest extends BaseTrainingPanelTestCase
             'noShow' => 0,
         ]);
 
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAcceptedMentoringSessionsTable::class)
-            ->assertSuccessful()
-            ->assertCanSeeTableRecords([$this->acceptedSession])
-            ->assertCanNotSeeTableRecords([$filedSession]);
-    }
-
-    #[Test]
-    public function it_excludes_sessions_marked_as_no_show(): void
-    {
         $noShowSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
@@ -162,6 +112,9 @@ class MyAcceptedMentoringSessionsTableTest extends BaseTrainingPanelTestCase
             ->test(MyAcceptedMentoringSessionsTable::class)
             ->assertSuccessful()
             ->assertCanSeeTableRecords([$this->acceptedSession])
+            ->assertCanNotSeeTableRecords([$otherSession])
+            ->assertCanNotSeeTableRecords([$cancelledSession])
+            ->assertCanNotSeeTableRecords([$filedSession])
             ->assertCanNotSeeTableRecords([$noShowSession]);
     }
 

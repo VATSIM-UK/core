@@ -56,6 +56,15 @@ class CheckForExpiredAvailabilityWarningsCommandTest extends TestCase
             'expires_at' => now()->addDays(1),
         ]);
 
+        // Already expired (not pending) warning
+        $alreadyExpiredPlace = $this->createTrainingPlaceWithFullRelations();
+        $alreadyExpiredCheck = AvailabilityCheck::factory()->failed()->create(['training_place_id' => $alreadyExpiredPlace->id]);
+        AvailabilityWarning::factory()->expired()->create([
+            'training_place_id' => $alreadyExpiredPlace->id,
+            'availability_check_id' => $alreadyExpiredCheck->id,
+            'expires_at' => now()->subDay(),
+        ]);
+
         Artisan::call('training-places:check-for-expired-availability-warnings');
 
         Bus::assertDispatched(ActionExpiredAvailabilityWarningRemoval::class, function ($job) use ($expiredWarning) {
@@ -65,23 +74,7 @@ class CheckForExpiredAvailabilityWarningsCommandTest extends TestCase
         Bus::assertNotDispatched(ActionExpiredAvailabilityWarningRemoval::class, function ($job) use ($nonExpiredWarning) {
             return $job->availabilityWarning->id === $nonExpiredWarning->id;
         });
-    }
 
-    #[Test]
-    public function it_does_not_dispatch_for_already_expired_warnings(): void
-    {
-        Bus::fake();
-
-        $trainingPlace = $this->createTrainingPlaceWithFullRelations();
-        $check = AvailabilityCheck::factory()->failed()->create(['training_place_id' => $trainingPlace->id]);
-        AvailabilityWarning::factory()->expired()->create([
-            'training_place_id' => $trainingPlace->id,
-            'availability_check_id' => $check->id,
-            'expires_at' => now()->subDay(),
-        ]);
-
-        Artisan::call('training-places:check-for-expired-availability-warnings');
-
-        Bus::assertNotDispatched(ActionExpiredAvailabilityWarningRemoval::class);
+        Bus::assertDispatchedTimes(ActionExpiredAvailabilityWarningRemoval::class, 1);
     }
 }

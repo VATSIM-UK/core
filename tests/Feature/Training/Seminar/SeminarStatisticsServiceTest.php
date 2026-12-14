@@ -89,7 +89,7 @@ class SeminarStatisticsServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_only_counts_theory_removals_actioned_at_this_seminar(): void
+    public function it_only_counts_theory_reminders_and_removals_for_this_seminar(): void
     {
         $otherSeminar = Seminar::factory()->create([
             'waiting_list_id' => $this->seminar->waiting_list_id,
@@ -114,6 +114,11 @@ class SeminarStatisticsServiceTest extends TestCase
         ]);
         $this->createTheoryReminder($this->seminar);
 
+        // Reminders issued for another seminar are not counted.
+        $this->createTheoryReminder($otherSeminar);
+        $this->createTheoryReminder($otherSeminar);
+        $this->createTheoryReminder($otherSeminar);
+
         $statistics = app(SeminarStatisticsService::class)->statisticsFor($this->seminar);
 
         $this->assertSame(5, $statistics['theory_reminders']);
@@ -134,37 +139,6 @@ class SeminarStatisticsServiceTest extends TestCase
         $statistics = app(SeminarStatisticsService::class)->statisticsFor($this->seminar);
 
         $this->assertSame(1, $statistics['confirmed_attendees']);
-    }
-
-    #[Test]
-    public function it_only_counts_theory_reminders_issued_for_this_seminar(): void
-    {
-        $otherSeminar = Seminar::factory()->create([
-            'waiting_list_id' => $this->seminar->waiting_list_id,
-            'created_by' => $this->privacc->id,
-        ]);
-
-        $waitingList = $this->seminar->waitingList;
-
-        foreach ([[$this->seminar, 2], [$otherSeminar, 3]] as [$seminar, $count]) {
-            for ($i = 0; $i < $count; $i++) {
-                $waitingListAccount = $waitingList->addToWaitingList(
-                    Account::factory()->create(),
-                    $this->privacc,
-                );
-
-                WaitingListTheoryReminder::create([
-                    'waiting_list_account_id' => $waitingListAccount->id,
-                    'account_id' => $waitingListAccount->account_id,
-                    'seminar_id' => $seminar->id,
-                    'reminded_at' => now(),
-                ]);
-            }
-        }
-
-        $statistics = app(SeminarStatisticsService::class)->statisticsFor($this->seminar);
-
-        $this->assertSame(2, $statistics['theory_reminders']);
     }
 
     private function createTheoryReminder(Seminar $issuedFor, array $attributes = []): WaitingListTheoryReminder

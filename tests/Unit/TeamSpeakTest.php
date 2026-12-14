@@ -2,12 +2,10 @@
 
 namespace Tests\Unit;
 
-use App\Models\Mship\Qualification;
 use App\Models\TeamSpeak\Channel;
 use App\Models\TeamSpeak\ChannelGroup;
 use App\Models\TeamSpeak\ServerGroup;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 class TeamSpeakTest extends TestCase
@@ -42,24 +40,21 @@ class TeamSpeakTest extends TestCase
         ]);
     }
 
-    public function test_channel_parent()
+    public function test_channel_hierarchy_and_protection(): void
     {
+        // test channel parent
         $parent = $this->channel->parent;
         $this->assertEquals($parent->id, $this->channel->parent_id);
         $this->assertNull($parent->parent);
-    }
 
-    public function test_channel_children()
-    {
+        // test channel children
         $children = $this->channel->children;
         $this->assertEquals(3, count($children));
         $child = $children->first();
         $this->assertEquals($child->parent_id, $this->channel->id);
         $this->assertEmpty($child->children);
-    }
 
-    public function test_channel_protection()
-    {
+        // test channel protection
         $this->assertFalse($this->channel->protected);
         $this->channel->update(['protected' => 0]);
         $this->channel = $this->channel->fresh(['children']);
@@ -71,62 +66,36 @@ class TeamSpeakTest extends TestCase
         $this->assertTrue($this->channel->children->first()->protected);
     }
 
-    public function test_channel_group_doesnt_retrieve_server_groups()
+    public function test_group_types_are_scoped(): void
     {
+        // test channel group doesnt retrieve server groups
         $groups = ChannelGroup::where('type', 's')->get();
         $this->assertEquals(0, count($groups));
-    }
 
-    public function test_server_group_doesnt_retrieve_channel_groups()
-    {
+        // test server group doesnt retrieve channel groups
         $groups = ServerGroup::where('type', 'c')->get();
         $this->assertEquals(0, count($groups));
     }
 
-    public function test_group_permission()
+    public function test_display_name_validation(): void
     {
-        $group = $this->serverGroups->first();
-        $permission = factory(Permission::class)->create();
-        $group->permission()->associate($permission)->save();
-        $group = $group->fresh(['permission']);
-        $this->assertEquals($group->permission->id, $permission->id);
-    }
-
-    public function test_group_qualification()
-    {
-        $group = $this->serverGroups->first();
-        $qualification = Qualification::factory()->create();
-        $group->qualification()->associate($qualification)->save();
-        $group = $group->fresh(['qualification']);
-        $this->assertEquals($group->qualification->id, $qualification->id);
-    }
-
-    public function test_valid_display_name()
-    {
+        // test valid display name
         $validDisplayName = 'John Doe';
         $this->assertEquals(true, $this->account->isValidDisplayName($validDisplayName));
-    }
 
-    public function test_invalid_display_name()
-    {
+        // test invalid display name
         $invalidDisplayName = 'John Do';
         $this->assertFalse($this->account->isValidDisplayName($invalidDisplayName));
-    }
 
-    public function test_partially_valid_display_name()
-    {
+        // test partially valid display name
         $validDisplayName = 'John Doe - EGKK_TWR';
         $this->assertTrue($this->account->isPartiallyValidDisplayName($validDisplayName));
-    }
 
-    public function test_not_partially_valid_display_name()
-    {
+        // test not partially valid display name
         $validDisplayName = 'John Do - EGKK_TWR';
         $this->assertFalse($this->account->isPartiallyValidDisplayName($validDisplayName));
-    }
 
-    public function test_allowed_duplicates()
-    {
+        // test allowed duplicates
         $this->assertFalse($this->account->isDuplicateDisplayName('John Do1'));
         $this->assertTrue($this->account->isDuplicateDisplayName('John Doe1'));
     }

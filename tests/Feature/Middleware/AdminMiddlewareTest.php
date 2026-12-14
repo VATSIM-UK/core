@@ -12,58 +12,46 @@ class AdminMiddlewareTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function test_telescope_is_not_available_to_guests()
+    public function test_telescope_and_horizon_are_not_available_to_guests()
     {
         $this->get(config('telescope.path'))
             ->assertRedirect(route('landing'));
-    }
 
-    #[Test]
-    public function test_telescope_is_not_available_to_normal_users()
-    {
-        $this->actingAs($this->user)
-            ->get(config('telescope.path'))
-            ->assertForbidden();
-    }
-
-    #[Test]
-    public function test_telescope_is_available_to_authorised_users()
-    {
-        $admin = Account::factory()->create();
-        $admin->givePermissionTo('telescope.access');
-
-        $this->actingAs($admin)
-            ->get(config('telescope.path'))
-            ->assertSuccessful();
-
-        $this->actingAs($this->privacc)
-            ->get(config('telescope.path'))
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function test_horizon_is_not_available_to_guests()
-    {
         $this->get(config('horizon.path'))
             ->assertRedirect(route('landing'));
     }
 
     #[Test]
-    public function test_horizon_is_not_available_to_normal_users()
+    public function test_telescope_and_horizon_are_not_available_to_normal_users()
     {
+        $this->actingAs($this->user)
+            ->get(config('telescope.path'))
+            ->assertForbidden();
+
         $this->actingAs($this->user)
             ->get(config('horizon.path'))
             ->assertForbidden();
     }
 
     #[Test]
-    public function test_horizon_is_available_to_authorised_users()
+    public function test_telescope_and_horizon_are_available_to_authorised_users()
     {
-        $admin = Account::factory()->create();
-        $admin->givePermissionTo('horizon.access');
+        $telescopeAdmin = Account::factory()->create();
+        $telescopeAdmin->givePermissionTo('telescope.access');
 
-        $this->actingAs($admin)
+        $this->actingAs($telescopeAdmin)
+            ->get(config('telescope.path'))
+            ->assertSuccessful();
+
+        $horizonAdmin = Account::factory()->create();
+        $horizonAdmin->givePermissionTo('horizon.access');
+
+        $this->actingAs($horizonAdmin)
             ->get(config('horizon.path'))
+            ->assertSuccessful();
+
+        $this->actingAs($this->privacc)
+            ->get(config('telescope.path'))
             ->assertSuccessful();
 
         $this->actingAs($this->privacc)

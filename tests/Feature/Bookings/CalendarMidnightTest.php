@@ -24,7 +24,7 @@ class CalendarMidnightTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function a_booking_over_midnight_is_split_across_both_days(): void
+    public function a_booking_over_midnight_is_split_across_both_days_only_when_requested(): void
     {
         $booking = $this->overnightBooking();
         $repository = app(BookingRepository::class);
@@ -38,19 +38,13 @@ class CalendarMidnightTest extends TestCase
         foreach ([$first, $second] as $part) {
             $this->assertSame(['2026-08-01', '23:30', '2026-08-02', '01:00'], [$part->starts_on, $part->time_from, $part->ends_on, $part->time_to]);
         }
-    }
 
-    #[Test]
-    public function bookings_are_only_listed_on_their_start_day_unless_split(): void
-    {
-        $booking = $this->overnightBooking();
-        $repository = app(BookingRepository::class);
-
+        // Without splitting, bookings are only listed on their start day.
         $this->assertNull($repository->getBookings(Carbon::parse('2026-08-02'))->firstWhere('id', (string) $booking->id));
 
-        $first = $repository->getBookings(Carbon::parse('2026-08-01'))->firstWhere('id', (string) $booking->id);
+        $unsplit = $repository->getBookings(Carbon::parse('2026-08-01'))->firstWhere('id', (string) $booking->id);
 
-        $this->assertSame(['23:30', '01:00'], [$first->from, $first->to]);
+        $this->assertSame(['23:30', '01:00'], [$unsplit->from, $unsplit->to]);
     }
 
     #[Test]

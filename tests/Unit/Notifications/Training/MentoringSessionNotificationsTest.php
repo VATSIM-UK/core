@@ -56,8 +56,9 @@ class MentoringSessionNotificationsTest extends TestCase
     }
 
     #[Test]
-    public function mentoring_report_filed_uses_expected_subject_view_and_content(): void
+    public function mentoring_session_notifications_use_expected_subject_view_and_content(): void
     {
+        // mentoring report filed uses expected subject view and content
         $notification = new MentoringReportFiled($this->session);
         $mail = $notification->toMail($this->studentAccount);
 
@@ -77,11 +78,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('Position: EGKK_TWR', $html);
         $this->assertStringContainsString('Session date: 2026-05-20 14:00:00 - 16:00:00', $html);
         $this->assertStringContainsString('VATSIM UK Training Department', $html);
-    }
 
-    #[Test]
-    public function student_mentoring_no_show_uses_expected_subject_view_and_content(): void
-    {
+        // student mentoring no show uses expected subject view and content
         $notification = new StudentMentoringNoShow($this->session);
         $mail = $notification->toMail($this->tgiAccount);
 

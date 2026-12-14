@@ -4,7 +4,7 @@ use Carbon\Carbon;
 
 class SnowTest extends Tests\TestCase
 {
-    public function test_snow_during_period()
+    public function test_snow_only_during_period()
     {
         Carbon::setTestNow(new Carbon('1st December 2019'));
 
@@ -21,10 +21,7 @@ class SnowTest extends Tests\TestCase
             ->getContent();
 
         $this->assertTrue((bool) preg_match('/snow-.*\.js/', $main));
-    }
 
-    public function test_no_snow_outside_period()
-    {
         Carbon::setTestNow(new Carbon('10th January 2020'));
 
         $main = $this->get(route('site.home'))

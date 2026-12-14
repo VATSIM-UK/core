@@ -6,14 +6,11 @@ use App\Http\Middleware\DenyIfBanned;
 use App\Http\Middleware\MandatoryTwoFactor;
 use App\Models\Mship\Account;
 use App\Models\Mship\Account\Ban;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class LogViewerAccessTest extends TestCase
 {
-    use DatabaseTransactions;
-
     private string $path = '/log-viewer';
 
     #[Test]

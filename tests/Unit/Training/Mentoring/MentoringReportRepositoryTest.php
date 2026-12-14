@@ -24,8 +24,12 @@ class MentoringReportRepositoryTest extends TestCase
     }
 
     #[Test]
-    public function get_primary_position_returns_cts_primary_position_not_first_related_callsign(): void
+    public function get_primary_position_resolves_cts_primary_position_or_falls_back_to_session_position(): void
     {
+        // Falls back to the session position when no training position is found.
+        $this->assertSame('EGKK_TWR', $this->repository->getPrimaryPosition('EGKK_TWR'));
+
+        // Returns the CTS primary position, not the first related callsign.
         TrainingPosition::factory()->create([
             'cts_positions' => ['EGLL_S_APP', 'EGLL_N_APP'],
             'cts_primary_position' => 'EGLL_N_APP',
@@ -33,17 +37,8 @@ class MentoringReportRepositoryTest extends TestCase
 
         $this->assertSame('EGLL_N_APP', $this->repository->getPrimaryPosition('EGLL_S_APP'));
         $this->assertSame('EGLL_N_APP', $this->repository->getPrimaryPosition('EGLL_N_APP'));
-    }
 
-    #[Test]
-    public function get_primary_position_falls_back_to_session_position_when_training_position_not_found(): void
-    {
-        $this->assertSame('EGKK_TWR', $this->repository->getPrimaryPosition('EGKK_TWR'));
-    }
-
-    #[Test]
-    public function get_primary_position_falls_back_to_session_position_when_cts_primary_position_is_empty(): void
-    {
+        // Falls back to the session position when the CTS primary position is empty.
         TrainingPosition::factory()->create([
             'cts_positions' => ['EGLL_APP'],
             'cts_primary_position' => null,

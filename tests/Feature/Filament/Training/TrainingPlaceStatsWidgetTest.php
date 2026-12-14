@@ -7,15 +7,12 @@ use App\Models\Mship\Account;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class TrainingPlaceStatsWidgetTest extends TestCase
 {
-    use DatabaseTransactions;
-
     #[Test]
     public function it_shows_na_for_waiting_time_when_no_waiting_list_account_is_present(): void
     {

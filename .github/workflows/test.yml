@@ -152,7 +152,35 @@ jobs:
         run: php artisan serve -q &
 
       - name: Execute Tests
-        run: php artisan test --parallel --processes=4 --recreate-databases --log-junit=junit.xml
+        run: php artisan test --parallel --processes=4 --recreate-databases --exclude-group=migration --log-junit=junit.xml
+
+      # Migration tests to run only once
+      - name: Detect migration changes
+        id: migration-changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')
+          else
+            files=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --jq '.files[].filename')
+          fi
+
+          run=false
+          if echo "$files" | grep -qE '^database/(migrations|schema)/'; then
+            run=true
+          fi
+          for file in $(echo "$files" | grep -E '^tests/.*Test\.php$' || true); do
+            if [ -f "$file" ] && grep -q "Group('migration')" "$file"; then
+              run=true
+            fi
+          done
+
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Execute Migration Tests
+        if: steps.migration-changes.outputs.run == 'true'
+        run: php artisan test --parallel --processes=1 --group=migration
 
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}

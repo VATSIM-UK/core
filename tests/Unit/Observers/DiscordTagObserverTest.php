@@ -13,17 +13,7 @@ use Tests\TestCase;
 class DiscordTagObserverTest extends TestCase
 {
     #[Test]
-    public function it_dispatches_sync_job_when_tag_is_created()
-    {
-        Bus::fake();
-
-        DiscordTag::factory()->create();
-
-        Bus::assertDispatched(SyncDiscordTags::class);
-    }
-
-    #[Test]
-    public function it_dispatches_sync_job_when_tag_is_updated()
+    public function it_dispatches_sync_job_when_tag_is_created_updated_or_deleted()
     {
         Bus::fake();
 
@@ -34,16 +24,6 @@ class DiscordTagObserverTest extends TestCase
         Bus::fake();
 
         $tag->update(['value' => 'updated content']);
-
-        Bus::assertDispatched(SyncDiscordTags::class);
-    }
-
-    #[Test]
-    public function it_dispatches_sync_job_when_tag_is_deleted()
-    {
-        Bus::fake();
-
-        $tag = DiscordTag::factory()->create();
 
         Bus::assertDispatched(SyncDiscordTags::class);
 

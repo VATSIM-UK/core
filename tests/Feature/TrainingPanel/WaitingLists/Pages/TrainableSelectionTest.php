@@ -9,65 +9,45 @@ use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
 use App\Models\Training\WaitingList\WaitingListAccount;
 use Filament\Resources\Pages\ViewRecord;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class TrainableSelectionTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
-    #[DataProvider('trainingPlaceActionProvider')]
     #[Test]
-    public function it_selects_the_only_linked_trainable_by_default(string $action): void
+    public function it_selects_a_trainable_by_default_only_when_exactly_one_is_linked(): void
     {
-        $trainingPosition = TrainingPosition::factory()->create();
-        $waitingList = WaitingList::factory()->create();
-        $waitingList->trainingPositions()->attach($trainingPosition);
-        $waitingListAccount = $this->addStudentToWaitingList($waitingList);
+        $onlyPosition = TrainingPosition::factory()->create();
+        $singleList = WaitingList::factory()->create();
+        $singleList->trainingPositions()->attach($onlyPosition);
+        $singleListAccount = $this->addStudentToWaitingList($singleList);
 
-        Livewire::actingAs($this->privacc)
-            ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
-                'pageClass' => ViewRecord::class,
-            ])
-            ->mountTableAction($action, $waitingListAccount)
-            ->assertTableActionDataSet([
-                'trainable' => TrainingPosition::class.'|'.$trainingPosition->id,
-            ]);
-    }
+        $multipleList = WaitingList::factory()->create();
+        $multipleList->trainingPositions()->attach(TrainingPosition::factory()->count(2)->create());
+        $multipleListAccount = $this->addStudentToWaitingList($multipleList);
 
-    #[DataProvider('trainingPlaceActionProvider')]
-    #[Test]
-    public function it_does_not_select_a_trainable_by_default_when_multiple_are_linked(string $action): void
-    {
-        $trainingPositions = TrainingPosition::factory()->count(2)->create();
-        $waitingList = WaitingList::factory()->create();
-        $waitingList->trainingPositions()->attach($trainingPositions);
-        $waitingListAccount = $this->addStudentToWaitingList($waitingList);
+        foreach (['offerTrainingPlace', 'manualSetupTrainingPlace'] as $action) {
+            Livewire::actingAs($this->privacc)
+                ->test(AccountsRelationManager::class, [
+                    'ownerRecord' => $singleList,
+                    'pageClass' => ViewRecord::class,
+                ])
+                ->mountTableAction($action, $singleListAccount)
+                ->assertTableActionDataSet([
+                    'trainable' => TrainingPosition::class.'|'.$onlyPosition->id,
+                ]);
 
-        Livewire::actingAs($this->privacc)
-            ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
-                'pageClass' => ViewRecord::class,
-            ])
-            ->mountTableAction($action, $waitingListAccount)
-            ->assertTableActionDataSet([
-                'trainable' => null,
-            ]);
-    }
-
-    /**
-     * @return array<string, array{string}>
-     */
-    public static function trainingPlaceActionProvider(): array
-    {
-        return [
-            'offer training place' => ['offerTrainingPlace'],
-            'manual setup training place' => ['manualSetupTrainingPlace'],
-        ];
+            Livewire::actingAs($this->privacc)
+                ->test(AccountsRelationManager::class, [
+                    'ownerRecord' => $multipleList,
+                    'pageClass' => ViewRecord::class,
+                ])
+                ->mountTableAction($action, $multipleListAccount)
+                ->assertTableActionDataSet([
+                    'trainable' => null,
+                ]);
+        }
     }
 
     private function addStudentToWaitingList(WaitingList $waitingList): WaitingListAccount

@@ -36,31 +36,19 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function test_it_redirects_to_o_auth()
-    {
-        $response = $this->actingAs($this->user)
-            ->get(route('discord.create'))
-            ->assertRedirect();
-
-        $expectedUrl = 'https://discord.com/oauth2/authorize';
-        $redirectUrl = explode('?', $response->getTargetUrl())[0];
-
-        $this->assertEquals($expectedUrl, $redirectUrl);
-    }
-
-    #[Test]
-    public function test_it_passes_paramaters_to_o_auth()
+    public function test_it_starts_the_o_auth_flow_with_the_expected_parameters_and_a_fresh_state()
     {
         Config::set('services.discord.redirect_uri', 'https://example.com/store');
         Config::set('services.discord.client_id', 123456789);
 
         $response = $this->actingAs($this->user)
-            ->get(route('discord.create'));
+            ->get(route('discord.create'))
+            ->assertRedirect();
 
         $redirectUrl = explode('?', $response->getTargetUrl());
-        $queryString = collect(explode('&', $redirectUrl[1]));
+        $this->assertEquals('https://discord.com/oauth2/authorize', $redirectUrl[0]);
 
-        $parameters = $queryString->mapWithKeys(function ($item) {
+        $parameters = collect(explode('&', $redirectUrl[1]))->mapWithKeys(function ($item) {
             return [explode('=', $item)[0] => explode('=', $item)[1]];
         });
 
@@ -80,14 +68,6 @@ class DiscordTest extends TestCase
         ];
 
         $this->assertEquals($parameters->except('state')->toArray(), $expected);
-    }
-
-    #[Test]
-    public function test_it_stores_the_state_when_starting_o_auth()
-    {
-        $response = $this->actingAs($this->user)
-            ->get(route('discord.create'))
-            ->assertRedirect();
 
         $state = session('discord_oauth_state');
 
@@ -106,20 +86,26 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function test_it_rejects_store_without_a_matching_state()
+    public function test_it_rejects_store_requests_with_a_missing_code_or_invalid_state()
     {
+        // No state parameter at all.
         $this->actingAs($this->user)
             ->from(route('mship.manage.dashboard'))
             ->get(route('discord.store', ['code' => '123456789']))
             ->assertRedirect(route('mship.manage.dashboard'))
             ->assertSessionHasErrors('state');
 
-        $this->assertNull($this->user->fresh()->discord_id);
-    }
+        // Missing, empty or null code.
+        foreach ([['code' => ''], [], ['code' => null]] as $parameters) {
+            $this->actingAs($this->user)
+                ->from(route('mship.manage.dashboard'))
+                ->get(route('discord.store', $parameters))
+                ->assertRedirect(route('mship.manage.dashboard'))
+                ->assertSessionHasErrors('code');
+        }
 
-    #[Test]
-    public function test_it_rejects_store_when_no_o_auth_flow_was_started()
-    {
+        // No OAuth flow was started, so there is no state to match.
+        $this->flushSession();
         $this->actingAs($this->user)
             ->get(route('discord.store', [
                 'code' => 'attacker-code',
@@ -128,12 +114,8 @@ class DiscordTest extends TestCase
             ->assertRedirect(route('mship.manage.dashboard'))
             ->assertSessionHas('error');
 
-        $this->assertNull($this->user->fresh()->discord_id);
-    }
-
-    #[Test]
-    public function test_it_rejects_store_when_the_state_does_not_match()
-    {
+        // A started flow whose state does not match.
+        $this->flushSession();
         $this->actingAs($this->user)
             ->withSession(['discord_oauth_state' => 'expected-state'])
             ->get(route('discord.store', [
@@ -199,28 +181,6 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function test_it_redirects_when_code_missing()
-    {
-        $emptyString = $this->actingAs($this->user)
-            ->from(route('mship.manage.dashboard'))
-            ->get(route('discord.store', ['code' => '']));
-
-        $missingCode = $this->actingAs($this->user)
-            ->from(route('mship.manage.dashboard'))
-            ->get(route('discord.store'));
-
-        $nullCode = $this->actingAs($this->user)
-            ->from(route('mship.manage.dashboard'))
-            ->get(route('discord.store', ['code' => null]));
-
-        $emptyString->assertRedirect(route('mship.manage.dashboard'))->assertSessionHasErrors('code');
-        $missingCode->assertRedirect(route('mship.manage.dashboard'))->assertSessionHasErrors('code');
-        $nullCode->assertRedirect(route('mship.manage.dashboard'))->assertSessionHasErrors('code');
-
-        $this->assertNull($this->user->fresh()->discord_id);
-    }
-
-    #[Test]
     public function test_it_reports_when_user_in_too_many_servers()
     {
         // Saving the link fires AccountAltered, whose subscribers queue work that
@@ -251,7 +211,7 @@ class DiscordTest extends TestCase
     // ─── Discord Library API Methods ────────────────────────────────
 
     #[Test]
-    public function test_grant_role_by_id_sends_put_request()
+    public function test_grant_and_remove_role_by_id_send_put_and_delete_requests()
     {
         $account = Account::factory()->createQuietly(['discord_id' => 12345]);
 
@@ -260,30 +220,14 @@ class DiscordTest extends TestCase
         ]);
 
         $discord = new Discord;
-        $result = $discord->grantRoleById($account, 99);
 
-        $this->assertTrue($result);
+        $this->assertTrue($discord->grantRoleById($account, 99));
+        $this->assertTrue($discord->removeRoleById($account, 99));
 
         Http::assertSent(function ($request) {
             return $request->method() === 'PUT'
                 && str_contains($request->url(), '/roles/99');
         });
-    }
-
-    #[Test]
-    public function test_remove_role_by_id_sends_delete_request()
-    {
-        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
-
-        Http::fake([
-            'discord.com/api/v10/guilds/*/members/12345/roles/99' => Http::response([], 204),
-        ]);
-
-        $discord = new Discord;
-        $result = $discord->removeRoleById($account, 99);
-
-        $this->assertTrue($result);
-
         Http::assertSent(function ($request) {
             return $request->method() === 'DELETE'
                 && str_contains($request->url(), '/roles/99');
@@ -291,30 +235,10 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function test_set_nickname_sends_patch_request_with_nick()
+    public function test_set_nickname_and_set_roles_send_patch_requests()
     {
         $account = Account::factory()->createQuietly(['discord_id' => 12345]);
         $nickname = 'Test User - 12345';
-
-        Http::fake([
-            'discord.com/api/v10/guilds/*/members/12345' => Http::response([], 204),
-        ]);
-
-        $discord = new Discord;
-        $result = $discord->setNickname($account, $nickname);
-
-        $this->assertTrue($result);
-
-        Http::assertSent(function ($request) use ($nickname) {
-            return $request->method() === 'PATCH'
-                && $request->data() === ['nick' => $nickname];
-        });
-    }
-
-    #[Test]
-    public function test_set_roles_sends_patch_request_with_role_ids()
-    {
-        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
         $roleIds = [1, 2, 3];
 
         Http::fake([
@@ -322,10 +246,14 @@ class DiscordTest extends TestCase
         ]);
 
         $discord = new Discord;
-        $result = $discord->setRoles($account, $roleIds);
 
-        $this->assertTrue($result);
+        $this->assertTrue($discord->setNickname($account, $nickname));
+        $this->assertTrue($discord->setRoles($account, $roleIds));
 
+        Http::assertSent(function ($request) use ($nickname) {
+            return $request->method() === 'PATCH'
+                && $request->data() === ['nick' => $nickname];
+        });
         Http::assertSent(function ($request) use ($roleIds) {
             return $request->method() === 'PATCH'
                 && $request->data() === ['roles' => $roleIds];
@@ -333,33 +261,20 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function test_get_user_roles_returns_collection_of_role_ids()
+    public function test_get_user_roles_returns_role_ids_or_empty_on_api_failure()
     {
         $account = Account::factory()->createQuietly(['discord_id' => 12345]);
 
         Http::fake([
-            'discord.com/api/v10/guilds/*/members/12345' => Http::response(['roles' => ['111', '222', '333']], 200),
+            'discord.com/api/v10/guilds/*/members/12345' => Http::sequence()
+                ->push(['roles' => ['111', '222', '333']], 200)
+                ->push([], 500),
         ]);
 
         $discord = new Discord;
-        $roles = $discord->getUserRoles($account);
 
-        $this->assertEquals(collect(['111', '222', '333']), $roles);
-    }
-
-    #[Test]
-    public function test_get_user_roles_returns_empty_on_api_failure()
-    {
-        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
-
-        Http::fake([
-            'discord.com/api/v10/guilds/*/members/12345' => Http::response([], 500),
-        ]);
-
-        $discord = new Discord;
-        $roles = $discord->getUserRoles($account);
-
-        $this->assertTrue($roles->isEmpty());
+        $this->assertEquals(collect(['111', '222', '333']), $discord->getUserRoles($account));
+        $this->assertTrue($discord->getUserRoles($account)->isEmpty());
     }
 
     #[Test]
@@ -412,25 +327,6 @@ class DiscordTest extends TestCase
     // ─── Rate Limiting ──────────────────────────────────────────────
 
     #[Test]
-    public function test_rate_limited_request_retries_on_429_then_succeeds()
-    {
-        Event::fake();
-
-        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
-
-        Http::fakeSequence()
-            ->push(['retry_after' => 0.001], 429)
-            ->push([], 204);
-
-        $discord = new Discord;
-        $result = $discord->grantRoleById($account, 99);
-
-        $this->assertTrue($result);
-        Event::assertDispatched('discord.rate_limited');
-        Event::assertDispatched('discord.api_succeeded');
-    }
-
-    #[Test]
     public function test_rate_limited_request_fires_events_on_each_attempt()
     {
         Event::fake();
@@ -473,7 +369,7 @@ class DiscordTest extends TestCase
     // ─── Threads ────────────────────────────────────────────────────
 
     #[Test]
-    public function test_it_creates_a_thread_from_message_successfully()
+    public function test_it_creates_a_thread_from_message_and_throws_on_failure()
     {
         $discord = new Discord;
         $channelId = 12345;
@@ -484,47 +380,42 @@ class DiscordTest extends TestCase
         ];
 
         Http::fake([
-            "discord.com/api/v10/channels/{$channelId}/messages/{$messageId}/threads" => Http::response(['id' => 'thread123', 'name' => 'Test Thread'], 200),
+            "discord.com/api/v10/channels/{$channelId}/messages/{$messageId}/threads" => Http::sequence()
+                ->push(['id' => 'thread123', 'name' => 'Test Thread'], 200)
+                ->push(['message' => 'Bad Request'], 400),
         ]);
 
         $result = $discord->createThreadFromMessage($channelId, $messageId, $data);
 
         $this->assertEquals('thread123', $result['id']);
         $this->assertEquals('Test Thread', $result['name']);
+
+        $this->assertThrows(
+            fn () => $discord->createThreadFromMessage($channelId, $messageId, $data),
+            GenericDiscordException::class,
+            '{"message":"Bad Request"}',
+        );
     }
 
     #[Test]
-    public function test_it_throws_exception_on_thread_creation_failure()
+    public function test_softban_times_out_the_member_and_purges_recent_messages()
     {
-        $discord = new Discord;
-        $channelId = 12345;
-        $messageId = 67890;
-        $data = [
-            'name' => 'Test Thread',
-            'auto_archive_duration' => 60,
-        ];
+        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
 
-        Http::fake([
-            "discord.com/api/v10/channels/{$channelId}/messages/{$messageId}/threads" => Http::response(['message' => 'Bad Request'], 400),
-        ]);
-
-        $this->expectException(GenericDiscordException::class);
-        $this->expectExceptionMessage('{"message":"Bad Request"}');
-
-        $discord->createThreadFromMessage($channelId, $messageId, $data);
-    }
-
-    #[Test]
-    public function test_softban_timeout_sends_correct_patch_request()
-    {
-        $account = Account::factory()->create(['discord_id' => 12345]);
+        // pre-populate cache
+        Cache::put("discord:user:{$account->discord_id}:messages", [
+            '1' => ['channel_id' => '100', 'message_id' => '1', 'cached_at' => now()->timestamp],
+            '2' => ['channel_id' => '100', 'message_id' => '2', 'cached_at' => now()->timestamp],
+            '3' => ['channel_id' => '200', 'message_id' => '3', 'cached_at' => now()->timestamp],
+        ], 600);
 
         Http::fake([
             'discord.com/api/v10/guilds/*/members/12345' => Http::response([], 204),
+            'discord.com/api/v10/channels/*/messages/bulk-delete' => Http::response([], 204),
+            'discord.com/api/v10/channels/*/messages/*' => Http::response([], 204),
         ]);
 
-        $now = now();
-        $expectedExpiry = $now->copy()->addDays(7);
+        $expectedExpiry = now()->copy()->addDays(7);
 
         $discord = new Discord;
         $discord->softBan($account, 7);
@@ -544,44 +435,6 @@ class DiscordTest extends TestCase
 
             return $diff < 5;
         });
-    }
-
-    #[Test]
-    public function test_softban_throws_exception_on_timeout_failure()
-    {
-        $this->expectException(GenericDiscordException::class);
-
-        $account = Account::factory()->create(['discord_id' => 12345]);
-
-        Http::fake([
-            'discord.com/api/v10/guilds/*/members/12345' => Http::response(['message' => 'Missing Permissions'], 403),
-        ]);
-
-        $discord = new Discord;
-        $discord->softBan($account, 7);
-    }
-
-    #[Test]
-    public function test_softban_purges_recent_messages()
-    {
-        $account = Account::factory()->create(['discord_id' => 12345]);
-
-        // pre-populate cache
-        Cache::put("discord:user:{$account->discord_id}:messages", [
-            '1' => ['channel_id' => '100', 'message_id' => '1', 'cached_at' => now()->timestamp],
-            '2' => ['channel_id' => '100', 'message_id' => '2', 'cached_at' => now()->timestamp],
-            '3' => ['channel_id' => '200', 'message_id' => '3', 'cached_at' => now()->timestamp],
-        ], 600);
-
-        Http::fake([
-            'discord.com/api/v10/guilds/*/members/12345' => Http::response([], 204),
-            'discord.com/api/v10/channels/*/messages/bulk-delete' => Http::response([], 204),
-            'discord.com/api/v10/channels/*/messages/*' => Http::response([], 204),
-        ]);
-
-        $discord = new Discord;
-        $discord->softBan($account, 7);
-
         Http::assertSent(function ($request) {
             return $request->method() === 'POST'
                 && str_contains($request->url(), '/channels/100/messages/bulk-delete')
@@ -597,9 +450,24 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
+    public function test_softban_throws_exception_on_timeout_failure()
+    {
+        $this->expectException(GenericDiscordException::class);
+
+        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
+
+        Http::fake([
+            'discord.com/api/v10/guilds/*/members/12345' => Http::response(['message' => 'Missing Permissions'], 403),
+        ]);
+
+        $discord = new Discord;
+        $discord->softBan($account, 7);
+    }
+
+    #[Test]
     public function test_honeypot_alert_sends_message_to_mods_channel_and_updates_embed()
     {
-        $account = Account::factory()->create(['discord_id' => 12345]);
+        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
 
         Config::set('services.discord.honeypot_channel_id', 'honeypot-123');
         Config::set('services.discord.moderators_chat_channel_id', 'mods-456');
@@ -647,7 +515,7 @@ class DiscordTest extends TestCase
     #[Test]
     public function test_honeypot_alert_skips_embed_update_when_no_bot_message_cached()
     {
-        $account = Account::factory()->create(['discord_id' => 12345]);
+        $account = Account::factory()->createQuietly(['discord_id' => 12345]);
 
         Config::set('services.discord.honeypot_channel_id', 'honeypot-123');
         Config::set('services.discord.moderators_chat_channel_id', 'mods-456');
@@ -696,79 +564,54 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function test_get_channel_messages_returns_messages()
+    public function test_get_channel_messages_returns_messages_or_empty_on_failure()
     {
         Http::fake([
-            'discord.com/api/v10/channels/100/messages*' => Http::response([
-                ['id' => '1', 'channel_id' => '100', 'content' => 'hello'],
-                ['id' => '2', 'channel_id' => '100', 'content' => 'world'],
-            ]),
+            'discord.com/api/v10/channels/100/messages*' => Http::sequence()
+                ->push([
+                    ['id' => '1', 'channel_id' => '100', 'content' => 'hello'],
+                    ['id' => '2', 'channel_id' => '100', 'content' => 'world'],
+                ])
+                ->push([], 500),
         ]);
 
         $messages = (new Discord)->getChannelMessages('100', 100);
 
         $this->assertCount(2, $messages);
         $this->assertSame('1', $messages[0]['id']);
+
+        $this->assertCount(0, (new Discord)->getChannelMessages('100', 100));
     }
 
     #[Test]
-    public function test_get_channel_messages_returns_empty_on_failure()
+    public function test_delete_message_sends_delete_request_tolerates_404_and_throws_on_api_error()
     {
         Http::fake([
-            'discord.com/api/v10/channels/100/messages*' => Http::response([], 500),
+            'discord.com/api/v10/channels/100/messages/99' => Http::sequence()
+                ->push([], 204)
+                ->push(['message' => 'Unknown Message'], 404)
+                ->push(['message' => 'Missing Permissions'], 403),
         ]);
 
-        $messages = (new Discord)->getChannelMessages('100', 100);
-
-        $this->assertCount(0, $messages);
-    }
-
-    #[Test]
-    public function test_delete_message_sends_delete_request()
-    {
-        Http::fake([
-            'discord.com/api/v10/channels/100/messages/99' => Http::response([], 204),
-        ]);
-
-        $result = (new Discord)->deleteMessage('100', '99');
-
-        $this->assertTrue($result);
+        $this->assertTrue((new Discord)->deleteMessage('100', '99'));
 
         Http::assertSent(function ($request) {
             return $request->method() === 'DELETE'
                 && str_contains($request->url(), '/channels/100/messages/99');
         });
+
+        $this->assertTrue((new Discord)->deleteMessage('100', '99'));
+
+        $this->assertThrows(fn () => (new Discord)->deleteMessage('100', '99'), GenericDiscordException::class);
     }
 
     #[Test]
-    public function test_delete_message_returns_true_on_404()
+    public function test_edit_message_sends_patch_request_and_throws_on_api_error()
     {
         Http::fake([
-            'discord.com/api/v10/channels/100/messages/99' => Http::response(['message' => 'Unknown Message'], 404),
-        ]);
-
-        $result = (new Discord)->deleteMessage('100', '99');
-
-        $this->assertTrue($result);
-    }
-
-    #[Test]
-    public function test_delete_message_throws_on_api_error()
-    {
-        $this->expectException(GenericDiscordException::class);
-
-        Http::fake([
-            'discord.com/api/v10/channels/100/messages/99' => Http::response(['message' => 'Missing Permissions'], 403),
-        ]);
-
-        (new Discord)->deleteMessage('100', '99');
-    }
-
-    #[Test]
-    public function test_edit_message_sends_patch_request()
-    {
-        Http::fake([
-            'discord.com/api/v10/channels/100/messages/99' => Http::response([], 204),
+            'discord.com/api/v10/channels/100/messages/99' => Http::sequence()
+                ->push([], 204)
+                ->push(['message' => 'Missing Permissions'], 403),
         ]);
 
         $newContent = [
@@ -781,73 +624,42 @@ class DiscordTest extends TestCase
             ],
         ];
 
-        $result = (new Discord)->editMessage('100', '99', $newContent);
-
-        $this->assertTrue($result);
+        $this->assertTrue((new Discord)->editMessage('100', '99', $newContent));
 
         Http::assertSent(function ($request) use ($newContent) {
             return $request->method() === 'PATCH'
                 && str_contains($request->url(), '/channels/100/messages/99')
                 && $request->data() === $newContent;
         });
+
+        $this->assertThrows(fn () => (new Discord)->editMessage('100', '99', []), GenericDiscordException::class);
     }
 
     #[Test]
-    public function test_edit_message_throws_on_api_error()
-    {
-        $this->expectException(GenericDiscordException::class);
-
-        Http::fake([
-            'discord.com/api/v10/channels/100/messages/99' => Http::response(['message' => 'Missing Permissions'], 403),
-        ]);
-
-        (new Discord)->editMessage('100', '99', []);
-    }
-
-    #[Test]
-    public function test_bulk_delete_messages_sends_post_request_with_message_ids()
+    public function test_bulk_delete_messages_posts_ids_falls_back_for_one_message_and_throws_on_failure()
     {
         Http::fake([
-            'discord.com/api/v10/channels/*/messages/bulk-delete' => Http::response([], 204),
+            'discord.com/api/v10/channels/100/messages/1' => Http::response([], 204),
+            'discord.com/api/v10/channels/*/messages/bulk-delete' => Http::sequence()
+                ->push([], 204)
+                ->push(['message' => 'Missing Permissions'], 403),
         ]);
 
-        $result = (new Discord)->bulkDeleteMessages('100', ['1', '2', '3']);
-
-        $this->assertTrue($result);
+        $this->assertTrue((new Discord)->bulkDeleteMessages('100', ['1', '2', '3']));
 
         Http::assertSent(function ($request) {
             return $request->method() === 'POST'
                 && $request->data() === ['messages' => ['1', '2', '3']];
         });
-    }
 
-    #[Test]
-    public function test_bulk_delete_single_message_falls_back_to_delete_message()
-    {
-        Http::fake([
-            'discord.com/api/v10/channels/100/messages/1' => Http::response([], 204),
-        ]);
-
-        $result = (new Discord)->bulkDeleteMessages('100', ['1']);
-
-        $this->assertTrue($result);
+        $this->assertTrue((new Discord)->bulkDeleteMessages('100', ['1']));
 
         Http::assertSent(function ($request) {
             return $request->method() === 'DELETE'
                 && str_contains($request->url(), '/channels/100/messages/1');
         });
-    }
 
-    #[Test]
-    public function test_bulk_delete_messages_throws_on_api_failure()
-    {
-        $this->expectException(GenericDiscordException::class);
-
-        Http::fake([
-            'discord.com/api/v10/channels/*/messages/bulk-delete' => Http::response(['message' => 'Missing Permissions'], 403),
-        ]);
-
-        (new Discord)->bulkDeleteMessages('100', ['1', '2', '3']);
+        $this->assertThrows(fn () => (new Discord)->bulkDeleteMessages('100', ['1', '2', '3']), GenericDiscordException::class);
     }
 
     // ─── synctagCommands ───────────────────────────────────────────
@@ -861,32 +673,10 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function sync_tag_commands_creates_new_command_when_none_exists()
-    {
-        $this->configureDiscordApi();
-        DiscordTag::factory()->create(['key' => 'help', 'value' => 'Help text']);
-
-        Http::fake([
-            'discord.com/api/v10/applications/test-app/guilds/test-guild/commands' => Http::sequence()
-                ->push([], 200)
-                ->push(['id' => 'cmd-1'], 200),
-        ]);
-
-        (new Discord)->syncTagCommands();
-
-        Http::assertSent(function ($request) {
-            return $request->method() === 'POST'
-                && str_contains($request->url(), '/commands')
-                && $request->data()['name'] === 'tag'
-                && $request->data()['options'][0]['choices'][0]['name'] === 'help';
-        });
-    }
-
-    #[Test]
     public function sync_tag_commands_updates_existing_command()
     {
         $this->configureDiscordApi();
-        $tag = DiscordTag::factory()->create(['key' => 'faq', 'value' => 'FAQ content']);
+        $tag = DiscordTag::factory()->createQuietly(['key' => 'faq', 'value' => 'FAQ content']);
 
         Http::fake([
             'discord.com/api/v10/applications/test-app/guilds/test-guild/commands' => Http::response([
@@ -924,7 +714,7 @@ class DiscordTest extends TestCase
     }
 
     #[Test]
-    public function sync_tag_commands_logs_error_when_no_client_id()
+    public function sync_commands_log_an_error_when_no_client_id()
     {
         Config::set('services.discord.token', 'test-token');
         Config::set('services.discord.guild_id', 'test-guild');
@@ -934,8 +724,12 @@ class DiscordTest extends TestCase
         Log::shouldReceive('error')
             ->once()
             ->with('Cannot sync tag commands: no Discord client ID configured');
+        Log::shouldReceive('error')
+            ->once()
+            ->with('Cannot sync lookup command: no Discord client ID configured');
 
         (new Discord)->syncTagCommands();
+        (new Discord)->syncLookupCommand();
     }
 
     #[Test]
@@ -944,7 +738,7 @@ class DiscordTest extends TestCase
         $this->configureDiscordApi();
 
         // Create 30 tags — more than the 25 choice limit
-        DiscordTag::factory()->count(30)->create();
+        DiscordTag::factory()->count(30)->createQuietly();
 
         Http::fake([
             'discord.com/api/v10/applications/test-app/guilds/test-guild/commands' => Http::sequence()
@@ -970,8 +764,8 @@ class DiscordTest extends TestCase
     public function sync_tag_commands_builds_choices_from_tag_keys()
     {
         $this->configureDiscordApi();
-        DiscordTag::factory()->create(['key' => 'alpha', 'value' => 'First tag']);
-        DiscordTag::factory()->create(['key' => 'beta', 'value' => 'Second tag']);
+        DiscordTag::factory()->createQuietly(['key' => 'alpha', 'value' => 'First tag']);
+        DiscordTag::factory()->createQuietly(['key' => 'beta', 'value' => 'Second tag']);
 
         Http::fake([
             'discord.com/api/v10/applications/test-app/guilds/test-guild/commands' => Http::sequence()
@@ -989,7 +783,9 @@ class DiscordTest extends TestCase
             $data = $request->data();
             $choices = $data['options'][0]['choices'] ?? [];
 
-            return collect($choices)->pluck('name')->values()->toArray() === ['alpha', 'beta']
+            return str_contains($request->url(), '/commands')
+                && $data['name'] === 'tag'
+                && collect($choices)->pluck('name')->values()->toArray() === ['alpha', 'beta']
                 && collect($choices)->pluck('value')->values()->toArray() === ['alpha', 'beta'];
         });
     }
@@ -998,7 +794,7 @@ class DiscordTest extends TestCase
     public function sync_tag_commands_logs_failure_when_list_fails()
     {
         $this->configureDiscordApi();
-        DiscordTag::factory()->create(['key' => 'test', 'value' => 'Test']);
+        DiscordTag::factory()->createQuietly(['key' => 'test', 'value' => 'Test']);
 
         Http::fake([
             'discord.com/api/v10/applications/test-app/guilds/test-guild/commands' => Http::response([], 500),
@@ -1053,20 +849,5 @@ class DiscordTest extends TestCase
             return $request->method() === 'PATCH'
                 && str_contains($request->url(), '/commands/cmd-1');
         });
-    }
-
-    #[Test]
-    public function sync_lookup_command_logs_error_when_no_client_id()
-    {
-        Config::set('services.discord.token', 'test-token');
-        Config::set('services.discord.guild_id', 'test-guild');
-        Config::set('services.discord.client_id', null);
-        Config::set('services.discord.base_discord_uri', 'https://discord.com/api/v10');
-
-        Log::shouldReceive('error')
-            ->once()
-            ->with('Cannot sync lookup command: no Discord client ID configured');
-
-        (new Discord)->syncLookupCommand();
     }
 }

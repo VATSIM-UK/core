@@ -12,20 +12,6 @@ class StateTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_adds_a_state()
-    {
-        $divisionState = \App\Models\Mship\State::findByCode('DIVISION');
-
-        $this->user->fresh()->addState($divisionState, 'EUR', 'GBR');
-
-        $this->assertDatabaseHas('mship_account_state', [
-            'account_id' => $this->user->id,
-            'state_id' => $divisionState->id,
-            'end_at' => null,
-        ]);
-    }
-
-    #[Test]
     public function it_throws_invalid_exception_when_searching_for_invalid_state()
     {
         $this->expectException(\App\Exceptions\Mship\InvalidStateException::class);
@@ -185,38 +171,21 @@ class StateTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_correct_primary_state_when_only_one_exists()
+    public function it_returns_correct_primary_state_as_temporary_states_override()
     {
         $divisionState = \App\Models\Mship\State::findByCode('DIVISION');
-
-        $this->user->fresh()->addState($divisionState, 'EUR', 'GBR');
-
-        $this->assertEquals($divisionState->id, $this->user->fresh()->primary_state->id);
-    }
-
-    #[Test]
-    public function it_returns_correct_primary_state_when_temporary_overrides()
-    {
-        $regionState = \App\Models\Mship\State::findByCode('REGION');
-        $visitorState = \App\Models\Mship\State::findByCode('VISITING');
-
-        $this->user->fresh()->addState($regionState, 'EUR', 'EUD');
-        $this->user->fresh()->addState($visitorState);
-
-        $this->assertEquals($visitorState->id, $this->user->fresh()->primary_state->id);
-    }
-
-    #[Test]
-    public function it_returns_correct_primary_state_when_temporary_overrides_and_multiple_temporary()
-    {
         $regionState = \App\Models\Mship\State::findByCode('REGION');
         $visitorState = \App\Models\Mship\State::findByCode('VISITING');
         $transferringState = \App\Models\Mship\State::findByCode('TRANSFERRING');
 
+        $this->user->fresh()->addState($divisionState, 'EUR', 'GBR');
+        $this->assertEquals($divisionState->id, $this->user->fresh()->primary_state->id);
+
         $this->user->fresh()->addState($regionState, 'EUR', 'EUD');
         $this->user->fresh()->addState($visitorState);
-        $this->user->fresh()->addState($transferringState);
+        $this->assertEquals($visitorState->id, $this->user->fresh()->primary_state->id);
 
+        $this->user->fresh()->addState($transferringState);
         $this->assertEquals($transferringState->id, $this->user->fresh()->primary_state->id);
     }
 

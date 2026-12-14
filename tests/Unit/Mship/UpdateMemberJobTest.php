@@ -12,18 +12,41 @@ use Tests\TestCase;
 
 class UpdateMemberJobTest extends TestCase
 {
-    public function test_updates_home_members(): void
+    private function makeDivisionMember(): Account
     {
-        $existingMember = Account::factory()->create();
-        $existingMember->cert_checked_at = Carbon::now()->subDay();
-        $existingMember->addState(State::findByCode('DIVISION'));
-        $existingMember->addQualification(Qualification::code('S2')->first());
-        $existingMember->save();
+        $member = Account::factory()->create();
+        $member->cert_checked_at = Carbon::now()->subDay();
+        $member->addState(State::findByCode('DIVISION'));
+        $member->addQualification(Qualification::code('S2')->first());
+        $member->save();
 
-        $url = config('services.vatsim-net.api.base')."members/{$existingMember->id}";
+        return $member;
+    }
+
+    private function memberUrl(Account $member): string
+    {
+        return config('services.vatsim-net.api.base')."members/{$member->id}";
+    }
+
+    public function test_updates_members_from_the_vatsim_api(): void
+    {
+        $homeMember = $this->makeDivisionMember();
+        $homeMember->addQualification(Qualification::code('PPL')->first());
+        $tfp = Qualification::firstWhere('code', 'TFP')
+            ?? Qualification::factory()->pilotVirtual()->create([
+                'code' => 'TFP',
+                'name_small' => 'TFP',
+                'name_long' => 'The Flying Programme',
+                'name_grp' => 'The Flying Programme',
+            ]);
+        $homeMember->addQualification($tfp);
+
+        $nonHomeMember = $this->makeDivisionMember();
+        $deletedMember = $this->makeDivisionMember();
+
         Http::fake([
-            $url => Http::response([
-                'id' => $existingMember->id,
+            $this->memberUrl($homeMember) => Http::response([
+                'id' => $homeMember->id,
                 'name_first' => 'Test',
                 'name_last' => 'User',
                 'rating' => Qualification::code('S3')->first()->vatsim,
@@ -34,37 +57,8 @@ class UpdateMemberJobTest extends TestCase
                 'subdivision_id' => null,
                 'reg_date' => '2018-02-04T09:22:20Z',
             ]),
-        ]);
-
-        UpdateMember::dispatchSync($existingMember->id);
-
-        $existingMember = $existingMember->refresh();
-
-        // test has updated the qualification of the member.
-        $this->assertTrue($existingMember->hasQualification(Qualification::code('S3')->first()));
-
-        // test updates name attributes.
-        $this->assertEquals('Test', $existingMember->name_first);
-        $this->assertEquals('User', $existingMember->name_last);
-
-        $this->assertDatabaseHas('mship_account', [
-            'id' => $existingMember->id,
-            'cert_checked_at' => Carbon::now()->toDateTimeString(),
-        ]);
-    }
-
-    public function test_updates_non_home_members()
-    {
-        $existingMember = Account::factory()->create();
-        $existingMember->cert_checked_at = Carbon::now()->subDay();
-        $existingMember->addState(State::findByCode('DIVISION'));
-        $existingMember->addQualification(Qualification::code('S2')->first());
-        $existingMember->save();
-
-        $url = config('services.vatsim-net.api.base')."members/{$existingMember->id}";
-        Http::fake([
-            $url => Http::response([
-                'id' => $existingMember->id,
+            $this->memberUrl($nonHomeMember) => Http::response([
+                'id' => $nonHomeMember->id,
                 'rating' => Qualification::code('S3')->first()->vatsim,
                 'pilotrating' => 0,
                 'militaryrating' => 0,
@@ -73,11 +67,34 @@ class UpdateMemberJobTest extends TestCase
                 'subdivision_id' => null,
                 'reg_date' => '2018-02-04T09:22:20Z',
             ]),
+            $this->memberUrl($deletedMember) => Http::response('', 404),
         ]);
 
-        UpdateMember::dispatchSync($existingMember->id);
+        // Home member
+        UpdateMember::dispatchSync($homeMember->id);
 
-        $updatedMember = $existingMember->refresh();
+        $homeMember = $homeMember->refresh();
+
+        // test has updated the qualification of the member.
+        $this->assertTrue($homeMember->hasQualification(Qualification::code('S3')->first()));
+
+        // test updates name attributes.
+        $this->assertEquals('Test', $homeMember->name_first);
+        $this->assertEquals('User', $homeMember->name_last);
+
+        // network pilot ratings are synced, virtual pilot qualifications are kept
+        $this->assertFalse($homeMember->hasQualification(Qualification::code('PPL')->first()));
+        $this->assertTrue($homeMember->hasQualification($tfp));
+
+        $this->assertDatabaseHas('mship_account', [
+            'id' => $homeMember->id,
+            'cert_checked_at' => Carbon::now()->toDateTimeString(),
+        ]);
+
+        // Non-home member
+        UpdateMember::dispatchSync($nonHomeMember->id);
+
+        $updatedMember = $nonHomeMember->fresh();
 
         $this->assertTrue($updatedMember->hasQualification(Qualification::code('S3')->first()));
 
@@ -88,33 +105,20 @@ class UpdateMemberJobTest extends TestCase
         $this->assertEquals('SEA', $updatedMember->primary_permanent_state->pivot->division);
 
         // check we have not set the names or emails to null
-        $this->assertEquals($existingMember->name_first, $updatedMember->name_first);
-        $this->assertEquals($existingMember->name_last, $updatedMember->name_last);
-        $this->assertEquals($existingMember->email, $updatedMember->email);
+        $this->assertEquals($nonHomeMember->name_first, $updatedMember->name_first);
+        $this->assertEquals($nonHomeMember->name_last, $updatedMember->name_last);
+        $this->assertEquals($nonHomeMember->email, $updatedMember->email);
 
         $this->assertDatabaseHas('mship_account', [
             'id' => $updatedMember->id,
             'cert_checked_at' => Carbon::now()->toDateTimeString(),
         ]);
-    }
 
-    public function test_should_delete_member_when_api_returns_404()
-    {
-        $existingMember = Account::factory()->create();
-        $existingMember->cert_checked_at = Carbon::now()->subDay();
-        $existingMember->addState(State::findByCode('DIVISION'));
-        $existingMember->addQualification(Qualification::code('S2')->first());
-        $existingMember->save();
-
-        $url = config('services.vatsim-net.api.base')."members/{$existingMember->id}";
-        Http::fake([
-            $url => Http::response('', 404),
-        ]);
-
-        UpdateMember::dispatchSync($existingMember->id);
+        // Member no longer known to the API
+        UpdateMember::dispatchSync($deletedMember->id);
 
         $this->assertSoftDeleted('mship_account', [
-            'id' => $existingMember->id,
+            'id' => $deletedMember->id,
         ]);
     }
 }

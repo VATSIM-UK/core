@@ -35,23 +35,15 @@ class AccountWaitingListsTest extends TestCase
     }
 
     #[Test]
-    public function it_can_get_all_waiting_lists()
+    public function it_can_get_all_and_current_waiting_lists_including_trashed_lists()
     {
         $this->assertCount(2, $this->user->waitingLists());
         $this->assertContains($this->oldWaitingList->id, $this->user->waitingLists()->pluck('id'));
         $this->assertContains($this->currentWaitingList->id, $this->user->waitingLists()->pluck('id'));
-    }
 
-    #[Test]
-    public function it_can_get_all_current_waiting_lists()
-    {
         $this->assertCount(1, $this->user->fresh()->currentWaitingLists());
         $this->assertContains($this->currentWaitingList->id, $this->user->fresh()->currentWaitingLists()->pluck('id'));
-    }
 
-    #[Test]
-    public function it_can_handle_trashed_waiting_lists()
-    {
         $trashed = WaitingList::factory()->create();
         $trashed->addToWaitingList($this->user, $this->privacc);
         $trashed->delete();

@@ -14,7 +14,7 @@ class TokenInvalidationTest extends TestCase
     {
         $this->mock(UKCP::class)->shouldNotReceive('deleteToken');
 
-        $this->actingAs(Account::factory()->create())
+        $this->actingAs(Account::factory()->createQuietly())
             ->get(route('ukcp.token.invalidate'))
             ->assertRedirect(route('landing'));
     }
@@ -26,7 +26,7 @@ class TokenInvalidationTest extends TestCase
             ->shouldReceive('getValidTokensFor')->once()->andReturn(collect([(object) ['id' => 'token-id']]))
             ->shouldReceive('deleteToken')->once()->with('token-id', \Mockery::type(Account::class));
 
-        $this->actingAs(Account::factory()->create())
+        $this->actingAs(Account::factory()->createQuietly())
             ->post(route('ukcp.token.invalidate'))
             ->assertRedirect(route('ukcp.guide'));
     }

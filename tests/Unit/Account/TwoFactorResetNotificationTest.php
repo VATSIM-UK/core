@@ -21,13 +21,6 @@ class TwoFactorResetNotificationTest extends TestCase
         $this->assertStringContainsString(e($administrator->name), $rendered);
         $this->assertStringContainsString('two-factor authentication', strtolower($rendered));
         $this->assertStringNotContainsString('HELPDESK-1234', $rendered);
-    }
-
-    #[Test]
-    public function it_sends_by_mail_and_database(): void
-    {
-        $member = Account::factory()->create();
-        $administrator = Account::factory()->create();
 
         $this->assertEquals(['mail', 'database'], (new TwoFactorReset($administrator))->via($member));
     }

@@ -40,39 +40,29 @@ class IndexTest extends TestCase
             ->assertDontSee('View my roster');
     }
 
-    public function test_shows_contact_community_when_not_eligible(): void
+    public function test_shows_contact_community_and_search_action_when_not_eligible(): void
     {
         $account = Account::factory()->create();
 
         Livewire::actingAs($account)
             ->test(Index::class)
             ->assertSee('contact Community')
+            ->assertSee('Search the roster')
             ->assertDontSee('Renew my currency')
             ->assertDontSee('View my roster');
     }
 
-    public function test_always_shows_search_action(): void
+    public function test_renders_success_and_error_flash_messages(): void
     {
         $account = Account::factory()->create();
 
-        Livewire::actingAs($account)
-            ->test(Index::class)
-            ->assertSee('Search the roster');
-    }
-
-    public function test_renders_success_flash_message(): void
-    {
-        $account = Account::factory()->create();
         $this->withSession(['success' => 'You have been reactivated.']);
 
         Livewire::actingAs($account)
             ->test(Index::class)
             ->assertSee('You have been reactivated.');
-    }
 
-    public function test_renders_error_flash_message(): void
-    {
-        $account = Account::factory()->create();
+        $this->flushSession();
         $this->withSession(['error' => 'You are already on the roster!']);
 
         Livewire::actingAs($account)

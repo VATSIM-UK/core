@@ -59,15 +59,6 @@ class TrainingPlaceOffersOverviewTest extends TestCase
     }
 
     #[Test]
-    public function it_renders_the_widget()
-    {
-        $this->actingAsWithPermission('training.waiting-lists.training-place.view-offer.atc');
-
-        Livewire::test(TrainingPlaceOffersOverview::class)
-            ->assertSuccessful();
-    }
-
-    #[Test]
     public function it_shows_offers_for_authorised_waiting_lists()
     {
         $this->actingAsWithPermission('training.waiting-lists.training-place.view-offer.atc');
@@ -81,17 +72,19 @@ class TrainingPlaceOffersOverviewTest extends TestCase
     }
 
     #[Test]
-    public function rescind_action_is_visible_for_pending_offers_with_permission()
+    public function rescind_actions_are_visible_for_pending_offers_with_permission()
     {
         $this->actingAsWithPermission(
             'training.waiting-lists.training-place.view-offer.atc',
             'training.waiting-lists.training-place.rescind-offer.atc',
+            'training.waiting-lists.remove-accounts.atc',
         );
 
         $offer = $this->createOffer($this->atcWaitingList, ['status' => TrainingPlaceOfferStatus::Pending]);
 
         Livewire::test(TrainingPlaceOffersOverview::class)
-            ->assertTableActionVisible('rescind', $offer);
+            ->assertTableActionVisible('rescind', $offer)
+            ->assertTableActionVisible('rescindAndRemove', $offer);
     }
 
     #[Test]
@@ -121,21 +114,6 @@ class TrainingPlaceOffersOverviewTest extends TestCase
 
         Livewire::test(TrainingPlaceOffersOverview::class)
             ->assertTableActionHidden('rescind', $offer);
-    }
-
-    #[Test]
-    public function rescind_and_remove_action_is_visible_with_correct_permissions()
-    {
-        $this->actingAsWithPermission(
-            'training.waiting-lists.training-place.view-offer.atc',
-            'training.waiting-lists.training-place.rescind-offer.atc',
-            'training.waiting-lists.remove-accounts.atc',
-        );
-
-        $offer = $this->createOffer($this->atcWaitingList, ['status' => TrainingPlaceOfferStatus::Pending]);
-
-        Livewire::test(TrainingPlaceOffersOverview::class)
-            ->assertTableActionVisible('rescindAndRemove', $offer);
     }
 
     #[Test]

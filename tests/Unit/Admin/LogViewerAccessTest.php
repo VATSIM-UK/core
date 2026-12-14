@@ -11,8 +11,12 @@ use Tests\TestCase;
 class LogViewerAccessTest extends TestCase
 {
     #[Test]
-    public function it_allows_user_with_log_viewer_role()
+    public function it_only_allows_users_with_the_log_viewer_permission()
     {
+        $this->assertFalse(
+            Gate::forUser($this->user)->allows('viewLogViewer')
+        );
+
         $user = Account::factory()->create();
 
         $role = Role::create(['name' => 'log-viewer-test-role', 'guard_name' => 'web']);
@@ -20,16 +24,6 @@ class LogViewerAccessTest extends TestCase
         $user->assignRole($role);
 
         $this->assertTrue(
-            Gate::forUser($user)->allows('viewLogViewer')
-        );
-    }
-
-    #[Test]
-    public function it_denies_user_without_permission()
-    {
-        $user = $this->user;
-
-        $this->assertFalse(
             Gate::forUser($user)->allows('viewLogViewer')
         );
     }

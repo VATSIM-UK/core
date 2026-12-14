@@ -10,14 +10,21 @@ use Tests\TestCase;
 
 abstract class BaseAdminTestCase extends TestCase
 {
-    protected Account $adminUser;
+    private ?Account $adminUserInstance = null;
 
-    protected function setUp(): void
+    /**
+     * A user with admin panel access, created on first use so tests that never need it don't pay for it.
+     */
+    protected Account $adminUser {
+        get => $this->adminUserInstance ??= $this->makeAdminUser();
+    }
+
+    private function makeAdminUser(): Account
     {
-        parent::setUp();
+        $adminUser = Account::factory()->create();
+        $adminUser->givePermissionTo('admin.access');
 
-        $this->adminUser = Account::factory()->create();
-        $this->adminUser->givePermissionTo('admin.access');
+        return $adminUser;
     }
 
     /**

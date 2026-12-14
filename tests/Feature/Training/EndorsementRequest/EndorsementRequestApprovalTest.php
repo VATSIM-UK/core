@@ -12,25 +12,20 @@ use App\Models\Mship\Account\EndorsementRequest;
 use App\Models\Mship\State;
 use App\Notifications\Mship\Endorsement\SoloEndorsementNotification;
 use App\Notifications\Mship\Endorsement\TierEndorsementNotification;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class EndorsementRequestApprovalTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->panelUser->givePermissionTo('endorsement-request.access');
-
-        Notification::fake();
     }
 
-    public function test_can_approve_permanent_endorsement_request_with_permission()
+    public function test_can_approve_permanent_endorsement_request_with_permission_and_notifies_the_member()
     {
         $endorsementRequest = EndorsementRequest::factory()->create([
             'endorsable_type' => PositionGroup::class,
@@ -52,41 +47,6 @@ class EndorsementRequestApprovalTest extends BaseTrainingPanelTestCase
             'actioned_at' => now(),
             'actioned_type' => EndorsementRequest::STATUS_APPROVED,
         ]);
-    }
-
-    public function test_cannot_approve_permanent_endorsement_request_without_permission()
-    {
-        $userWithoutPermission = Account::factory()->create();
-        Member::factory()->forAccount($userWithoutPermission)->create();
-        $userWithoutPermission->givePermissionTo('endorsement-request.access');
-
-        $endorsementRequest = EndorsementRequest::factory()->create([
-            'requested_by' => $userWithoutPermission->id,
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => PositionGroup::factory()->create()->id,
-        ]);
-
-        Livewire::actingAs($userWithoutPermission);
-        Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
-            ->assertCanSeeTableRecords([$endorsementRequest])
-            ->assertTableActionHidden('approve', $endorsementRequest->id);
-    }
-
-    public function test_sends_notification_to_user_for_permanent_endorsement_when_approved()
-    {
-        $endorsementRequest = EndorsementRequest::factory()->create([
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => PositionGroup::factory()->create()->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('endorsement-request.approve.*');
-
-        Livewire::actingAs($this->panelUser);
-        Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
-            ->assertCanSeeTableRecords([$endorsementRequest])
-            ->mountTableAction('approve', record: $endorsementRequest->id)
-            ->set('mountedActions.0.data.type', 'Permanent')
-            ->callMountedTableAction();
 
         $this->assertDatabaseHas('mship_account_endorsement', [
             'account_id' => $endorsementRequest->account_id,
@@ -101,13 +61,47 @@ class EndorsementRequestApprovalTest extends BaseTrainingPanelTestCase
         Notification::assertNotSentTo($endorsementRequest->account, SoloEndorsementNotification::class);
     }
 
-    public function test_can_approve_temporary_endorsement_with_days_input_with_permission_home_member()
+    public function test_cannot_approve_permanent_or_temporary_endorsement_request_without_permission()
+    {
+        $userWithoutPermission = Account::factory()->create();
+        Member::factory()->forAccount($userWithoutPermission)->create();
+        $userWithoutPermission->givePermissionTo('endorsement-request.access');
+
+        $permanentRequest = EndorsementRequest::factory()->create([
+            'requested_by' => $userWithoutPermission->id,
+            'endorsable_type' => PositionGroup::class,
+            'endorsable_id' => PositionGroup::factory()->create()->id,
+        ]);
+
+        $temporaryRequest = EndorsementRequest::factory()->create([
+            'requested_by' => $userWithoutPermission->id,
+            'endorsable_type' => Position::class,
+            'endorsable_id' => Position::factory()->create()->id,
+        ]);
+
+        Livewire::actingAs($userWithoutPermission);
+        Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
+            ->assertCanSeeTableRecords([$permanentRequest, $temporaryRequest])
+            ->assertTableActionHidden('approve', $permanentRequest->id)
+            ->assertTableActionHidden('approve', $temporaryRequest->id);
+    }
+
+    public function test_can_approve_temporary_endorsement_with_days_input_for_home_and_non_home_members()
     {
         $homeMember = Account::factory()->create();
         $homeMember->addState(State::findByCode('DIVISION'));
 
-        $endorsementRequest = EndorsementRequest::factory()->create([
+        $nonHomeMember = Account::factory()->create();
+        $nonHomeMember->addState(State::findByCode('VISITING'));
+
+        $homeRequest = EndorsementRequest::factory()->create([
             'account_id' => $homeMember,
+            'endorsable_type' => Position::class,
+            'endorsable_id' => Position::factory()->create()->id,
+        ]);
+
+        $nonHomeRequest = EndorsementRequest::factory()->create([
+            'account_id' => $nonHomeMember,
             'endorsable_type' => Position::class,
             'endorsable_id' => Position::factory()->create()->id,
         ]);
@@ -115,22 +109,27 @@ class EndorsementRequestApprovalTest extends BaseTrainingPanelTestCase
         $this->panelUser->givePermissionTo('endorsement-request.approve.*');
 
         Livewire::actingAs($this->panelUser);
-        Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
-            ->assertCanSeeTableRecords([$endorsementRequest])
-            ->assertTableActionVisible('approve', $endorsementRequest->id)
-            ->mountTableAction('approve', $endorsementRequest->id)
-            ->set('mountedActions.0.data.type', 'Temporary')
-            ->set('mountedActions.0.data.days', 7)
-            ->callMountedTableAction()
-            ->assertTableActionHidden('approve', $endorsementRequest->id);
+        $component = Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
+            ->assertCanSeeTableRecords([$homeRequest, $nonHomeRequest]);
 
-        $this->assertDatabaseHas('endorsement_requests', [
-            'id' => $endorsementRequest->id,
-            'actioned_at' => now(),
-            'actioned_type' => EndorsementRequest::STATUS_APPROVED,
-        ]);
+        foreach ([$homeRequest, $nonHomeRequest] as $endorsementRequest) {
+            $component
+                ->assertTableActionVisible('approve', $endorsementRequest->id)
+                ->mountTableAction('approve', $endorsementRequest->id)
+                ->set('mountedActions.0.data.type', 'Temporary')
+                ->set('mountedActions.0.data.days', 7)
+                ->callMountedTableAction()
+                ->assertTableActionHidden('approve', $endorsementRequest->id);
 
-        Notification::assertSentTo($endorsementRequest->account, SoloEndorsementNotification::class);
+            $this->assertDatabaseHas('endorsement_requests', [
+                'id' => $endorsementRequest->id,
+                'actioned_at' => now(),
+                'actioned_type' => EndorsementRequest::STATUS_APPROVED,
+            ]);
+        }
+
+        Notification::assertSentTo($homeRequest->account, SoloEndorsementNotification::class);
+        Notification::assertNotSentTo($nonHomeRequest->account, SoloEndorsementNotification::class);
     }
 
     public function test_cannot_approve_permanent_solo_endorsement_without_bypass_permission()
@@ -186,38 +185,6 @@ class EndorsementRequestApprovalTest extends BaseTrainingPanelTestCase
         ]);
     }
 
-    public function test_can_approve_temporary_endorsement_non_home_member()
-    {
-        $nonHomeMember = Account::factory()->create();
-        $nonHomeMember->addState(State::findByCode('VISITING'));
-
-        $endorsementRequest = EndorsementRequest::factory()->create([
-            'account_id' => $nonHomeMember,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => Position::factory()->create()->id,
-        ]);
-
-        $this->panelUser->givePermissionTo('endorsement-request.approve.*');
-
-        Livewire::actingAs($this->panelUser);
-        Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
-            ->assertCanSeeTableRecords([$endorsementRequest])
-            ->assertTableActionVisible('approve', $endorsementRequest->id)
-            ->mountTableAction('approve', $endorsementRequest->id)
-            ->set('mountedActions.0.data.type', 'Temporary')
-            ->set('mountedActions.0.data.days', 7)
-            ->callMountedTableAction()
-            ->assertTableActionHidden('approve', $endorsementRequest->id);
-
-        $this->assertDatabaseHas('endorsement_requests', [
-            'id' => $endorsementRequest->id,
-            'actioned_at' => now(),
-            'actioned_type' => EndorsementRequest::STATUS_APPROVED,
-        ]);
-
-        Notification::assertNotSentTo($endorsementRequest->account, SoloEndorsementNotification::class);
-    }
-
     public function test_cannot_approve_temporary_endorsement_without_days_input_with_permission()
     {
         $endorsementRequest = EndorsementRequest::factory()->create([
@@ -240,22 +207,5 @@ class EndorsementRequestApprovalTest extends BaseTrainingPanelTestCase
             'actioned_at' => null,
             'actioned_type' => null,
         ]);
-    }
-
-    public function test_cannot_approve_temporary_endorsement_without_permission()
-    {
-        $userWithoutPermission = Account::factory()->createQuietly();
-        $userWithoutPermission->givePermissionTo('endorsement-request.access');
-
-        $endorsementRequest = EndorsementRequest::factory()->create([
-            'requested_by' => $userWithoutPermission->id,
-            'endorsable_type' => Position::class,
-            'endorsable_id' => Position::factory()->create()->id,
-        ]);
-
-        Livewire::actingAs($userWithoutPermission);
-        Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
-            ->assertCanSeeTableRecords([$endorsementRequest])
-            ->assertTableActionHidden('approve', $endorsementRequest->id);
     }
 }

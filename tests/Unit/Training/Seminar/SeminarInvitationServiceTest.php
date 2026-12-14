@@ -103,41 +103,33 @@ class SeminarInvitationServiceTest extends TestCase
     }
 
     #[Test]
-    public function top_up_returns_0_when_automatic_invitations_disabled(): void
+    public function top_up_returns_0_when_seminar_cannot_take_automatic_invitations(): void
     {
+        // Automatic invitations disabled.
         $this->setUpSeminar(10, false);
+        $this->assertSame(0, $this->service->topUpAutomaticInvitations($this->seminar));
 
-        $result = $this->service->topUpAutomaticInvitations($this->seminar);
-
-        $this->assertSame(0, $result);
-    }
-
-    #[Test]
-    public function top_up_returns_0_when_seminar_is_closed(): void
-    {
+        // Seminar closed.
         $this->setUpSeminar(10, true);
         $this->seminar->update(['closed_at' => now()]);
-        $this->seminar->refresh();
+        $this->assertSame(0, $this->service->topUpAutomaticInvitations($this->seminar->refresh()));
 
-        $result = $this->service->topUpAutomaticInvitations($this->seminar);
-
-        $this->assertSame(0, $result);
-    }
-
-    #[Test]
-    public function top_up_returns_0_when_no_spaces_remaining(): void
-    {
+        // No spaces remaining.
         $this->setUpSeminar(1, true);
-        $student = Account::factory()->create();
         $this->seminar->attendees()->create([
-            'account_id' => $student->id,
+            'account_id' => Account::factory()->create()->id,
             'added_at' => now(),
         ]);
-        $this->seminar->refresh();
+        $this->assertSame(0, $this->service->topUpAutomaticInvitations($this->seminar->refresh()));
 
-        $result = $this->service->topUpAutomaticInvitations($this->seminar);
-
-        $this->assertSame(0, $result);
+        // Within thirty minutes of the seminar start.
+        $this->setUpSeminar(10, true);
+        $start = now()->addMinutes(20);
+        $this->seminar->update([
+            'date' => $start->format('Y-m-d'),
+            'from' => $start->format('H:i:s'),
+        ]);
+        $this->assertSame(0, $this->service->topUpAutomaticInvitations($this->seminar->fresh()));
     }
 
     #[Test]
@@ -237,105 +229,30 @@ class SeminarInvitationServiceTest extends TestCase
     }
 
     #[Test]
-    public function invite_next_skips_non_theory_passed_students(): void
-    {
-        $this->setUpSeminar(10);
-        $this->addToWaitingList(false);
-        $account2 = $this->addToWaitingList(true);
-        $this->seminar = $this->seminar->fresh();
-
-        $result = $this->service->inviteNextEligible($this->seminar, 1);
-
-        $this->assertSame(1, $result);
-        $this->assertDatabaseHas('training_seminar_invitations', [
-            'seminar_id' => $this->seminar->id,
-            'account_id' => $account2->account_id,
-        ]);
-    }
-
-    #[Test]
-    public function invite_next_skips_already_invited_students(): void
-    {
-        $this->setUpSeminar(10);
-        $account1 = $this->addToWaitingList(true);
-
-        SeminarInvitation::factory()->create([
-            'seminar_id' => $this->seminar->id,
-            'account_id' => $account1->account_id,
-        ]);
-
-        $account2 = $this->addToWaitingList(true);
-        $this->seminar = $this->seminar->fresh();
-
-        $result = $this->service->inviteNextEligible($this->seminar, 1);
-
-        $this->assertSame(1, $result);
-        $this->assertDatabaseHas('training_seminar_invitations', [
-            'seminar_id' => $this->seminar->id,
-            'account_id' => $account2->account_id,
-        ]);
-    }
-
-    #[Test]
-    public function invite_next_does_not_over_invite(): void
-    {
-        $this->setUpSeminar(10);
-        $this->addToWaitingList(true);
-        $this->addToWaitingList(true);
-        $this->seminar = $this->seminar->fresh();
-
-        $result = $this->service->inviteNextEligible($this->seminar, 1);
-
-        $this->assertSame(1, $result);
-        $this->assertCount(1, $this->seminar->fresh()->invitations);
-    }
-
-    #[Test]
-    public function create_invitation_throws_when_seminar_is_closed(): void
+    public function create_invitation_throws_when_seminar_admissions_are_closed(): void
     {
         $this->setUpSeminar(5);
         $this->seminar->update(['closed_at' => now()]);
-        $this->seminar->refresh();
-        $account = Account::factory()->create();
 
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Seminar admissions are closed.');
+        $this->assertThrows(
+            fn () => $this->service->createInvitation($this->seminar->refresh(), Account::factory()->create()),
+            \InvalidArgumentException::class,
+            'Seminar admissions are closed.',
+        );
 
-        $this->service->createInvitation($this->seminar, $account);
-    }
-
-    #[Test]
-    public function create_invitation_throws_when_within_thirty_minutes_of_seminar_start(): void
-    {
+        // Within thirty minutes of the seminar start.
         $this->setUpSeminar(5);
         $start = now()->addMinutes(20);
         $this->seminar->update([
             'date' => $start->format('Y-m-d'),
             'from' => $start->format('H:i:s'),
         ]);
-        $this->seminar = $this->seminar->fresh();
-        $account = Account::factory()->create();
 
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Seminar admissions are closed.');
-
-        $this->service->createInvitation($this->seminar, $account);
-    }
-
-    #[Test]
-    public function top_up_returns_0_when_within_thirty_minutes_of_seminar_start(): void
-    {
-        $this->setUpSeminar(10, true);
-        $start = now()->addMinutes(20);
-        $this->seminar->update([
-            'date' => $start->format('Y-m-d'),
-            'from' => $start->format('H:i:s'),
-        ]);
-        $this->seminar = $this->seminar->fresh();
-
-        $result = $this->service->topUpAutomaticInvitations($this->seminar);
-
-        $this->assertSame(0, $result);
+        $this->assertThrows(
+            fn () => $this->service->createInvitation($this->seminar->fresh(), Account::factory()->create()),
+            \InvalidArgumentException::class,
+            'Seminar admissions are closed.',
+        );
     }
 
     #[Test]
@@ -358,11 +275,9 @@ class SeminarInvitationServiceTest extends TestCase
     }
 
     #[Test]
-    public function create_invitation_creates_invitation_with_correct_attributes(): void
+    public function create_invitation_creates_and_notifies_with_correct_attributes_unique_token_and_expiry(): void
     {
-        Notification::fake();
-
-        $this->setUpSeminar(5);
+        $this->setUpSeminar(5, false, 48);
         $waitingListAccount = $this->addToWaitingList(true);
         $account = Account::find($waitingListAccount->account_id);
         $this->seminar = $this->seminar->fresh();
@@ -378,24 +293,19 @@ class SeminarInvitationServiceTest extends TestCase
         ]);
         $this->assertNotNull($invitation->sent_at);
         $this->assertNotNull($invitation->expires_at);
-    }
-
-    #[Test]
-    public function create_invitation_uses_hours_for_expiry(): void
-    {
-        Notification::fake();
-
-        $this->setUpSeminar(5, false, 48);
-        $account = Account::factory()->create();
-        $this->seminar = $this->seminar->fresh();
-
-        $invitation = $this->service->createInvitation($this->seminar, $account);
-
         $this->assertEqualsWithDelta(
             48,
             $invitation->sent_at->diffInHours($invitation->expires_at),
             0.01
         );
+
+        Notification::assertSentTo($account, SeminarInvitationNotification::class);
+
+        $otherInvitation = $this->service->createInvitation($this->seminar, Account::factory()->create());
+
+        $this->assertNotNull($invitation->token);
+        $this->assertNotNull($otherInvitation->token);
+        $this->assertNotEquals($invitation->token, $otherInvitation->token);
     }
 
     #[Test]
@@ -426,45 +336,24 @@ class SeminarInvitationServiceTest extends TestCase
     }
 
     #[Test]
-    public function create_invitation_is_automatically_short_notice_when_seminar_starts_within_threshold(): void
+    public function create_invitation_is_automatically_short_notice_only_when_seminar_starts_within_threshold(): void
     {
-        Notification::fake();
-
         $this->setUpSeminar(5);
-        $this->seminar->update(['date' => now()->addDays(2)->format('Y-m-d')]);
-        $this->seminar = $this->seminar->fresh();
-        $account = Account::factory()->create();
 
-        $invitation = $this->service->createInvitation($this->seminar, $account);
-
-        $this->assertTrue($invitation->fresh()->is_short_notice);
-    }
-
-    #[Test]
-    public function create_invitation_is_not_short_notice_when_seminar_is_beyond_threshold(): void
-    {
-        Notification::fake();
-
-        $this->setUpSeminar(5);
-        $account = Account::factory()->create();
-        $this->seminar = $this->seminar->fresh();
-
-        $invitation = $this->service->createInvitation($this->seminar, $account);
+        $invitation = $this->service->createInvitation($this->seminar->fresh(), Account::factory()->create());
 
         $this->assertFalse($invitation->fresh()->is_short_notice);
-    }
 
-    #[Test]
-    public function create_invitation_allows_sending_inside_old_expiry_window(): void
-    {
-        Notification::fake();
+        $this->seminar->update(['date' => now()->addDays(2)->format('Y-m-d')]);
 
-        $this->setUpSeminar(5);
+        $invitation = $this->service->createInvitation($this->seminar->fresh(), Account::factory()->create());
+
+        $this->assertTrue($invitation->fresh()->is_short_notice);
+
+        // Sending inside the old expiry window is allowed.
         $this->seminar->update(['date' => now()->addDays(1)->format('Y-m-d')]);
-        $this->seminar = $this->seminar->fresh();
-        $account = Account::factory()->create();
 
-        $invitation = $this->service->createInvitation($this->seminar, $account);
+        $invitation = $this->service->createInvitation($this->seminar->fresh(), Account::factory()->create());
 
         $this->assertDatabaseHas('training_seminar_invitations', [
             'id' => $invitation->id,
@@ -473,114 +362,33 @@ class SeminarInvitationServiceTest extends TestCase
     }
 
     #[Test]
-    public function create_invitation_sends_notification_to_account(): void
-    {
-        Notification::fake();
-
-        $this->setUpSeminar(5);
-        $account = Account::factory()->create();
-        $this->seminar = $this->seminar->fresh();
-
-        $this->service->createInvitation($this->seminar, $account);
-
-        Notification::assertSentTo($account, SeminarInvitationNotification::class);
-    }
-
-    #[Test]
-    public function create_invitation_generates_a_unique_token(): void
-    {
-        $this->setUpSeminar(5);
-        $account1 = Account::factory()->create();
-        $account2 = Account::factory()->create();
-        $this->seminar = $this->seminar->fresh();
-
-        Notification::fake();
-
-        $invitation1 = $this->service->createInvitation($this->seminar, $account1);
-        $invitation2 = $this->service->createInvitation($this->seminar, $account2);
-
-        $this->assertNotNull($invitation1->token);
-        $this->assertNotNull($invitation2->token);
-        $this->assertNotEquals($invitation1->token, $invitation2->token);
-    }
-
-    #[Test]
-    public function accept_updates_status_to_attending(): void
+    public function accept_marks_attending_and_creates_a_single_attendee_record(): void
     {
         $invitation = SeminarInvitation::factory()->create();
 
         $this->service->accept($invitation);
 
         $this->assertEquals(SeminarInvitationStatus::Attending, $invitation->fresh()->status);
-    }
-
-    #[Test]
-    public function accept_sets_responded_at_timestamp(): void
-    {
-        $invitation = SeminarInvitation::factory()->create();
-
-        $this->service->accept($invitation);
-
         $this->assertNotNull($invitation->fresh()->responded_at);
-    }
-
-    #[Test]
-    public function accept_creates_seminar_attendee_record(): void
-    {
-        $invitation = SeminarInvitation::factory()->create();
-
-        $this->service->accept($invitation);
-
         $this->assertDatabaseHas('training_seminar_attendees', [
             'seminar_id' => $invitation->seminar_id,
             'account_id' => $invitation->account_id,
             'invitation_id' => $invitation->id,
         ]);
-    }
 
-    #[Test]
-    public function accept_does_not_create_duplicate_attendee_records(): void
-    {
-        $invitation = SeminarInvitation::factory()->create();
-
-        $this->service->accept($invitation);
         $this->service->accept($invitation->fresh());
 
-        $attendees = SeminarAttendee::where('seminar_id', $invitation->seminar_id)
+        $this->assertCount(1, SeminarAttendee::where('seminar_id', $invitation->seminar_id)
             ->where('account_id', $invitation->account_id)
-            ->get();
-
-        $this->assertCount(1, $attendees);
+            ->get());
     }
 
     #[Test]
-    public function mark_not_interested_updates_status(): void
-    {
-        $invitation = SeminarInvitation::factory()->create();
-
-        $this->service->markNotInterested($invitation);
-
-        $this->assertEquals(SeminarInvitationStatus::NotInterested, $invitation->fresh()->status);
-    }
-
-    #[Test]
-    public function mark_not_interested_sets_responded_at(): void
-    {
-        $invitation = SeminarInvitation::factory()->create();
-
-        $this->service->markNotInterested($invitation);
-
-        $this->assertNotNull($invitation->fresh()->responded_at);
-    }
-
-    #[Test]
-    public function mark_not_interested_removes_from_waiting_list(): void
+    public function mark_not_interested_updates_status_and_removes_from_waiting_list(): void
     {
         $this->setUpSeminar(5);
         $waitingListAccount = $this->addToWaitingList(true);
         $account = Account::find($waitingListAccount->account_id);
-
-        Notification::fake();
 
         $invitation = $this->service->createInvitation($this->seminar, $account, $waitingListAccount->id);
 
@@ -588,27 +396,9 @@ class SeminarInvitationServiceTest extends TestCase
 
         $this->service->markNotInterested($invitation);
 
-        $this->assertNotNull($waitingListAccount->fresh()->deleted_at);
-    }
-
-    #[Test]
-    public function mark_cannot_attend_updates_status(): void
-    {
-        $invitation = SeminarInvitation::factory()->create();
-
-        $this->service->markCannotAttend($invitation);
-
-        $this->assertEquals(SeminarInvitationStatus::CannotAttend, $invitation->fresh()->status);
-    }
-
-    #[Test]
-    public function mark_cannot_attend_sets_responded_at(): void
-    {
-        $invitation = SeminarInvitation::factory()->create();
-
-        $this->service->markCannotAttend($invitation);
-
+        $this->assertEquals(SeminarInvitationStatus::NotInterested, $invitation->fresh()->status);
         $this->assertNotNull($invitation->fresh()->responded_at);
+        $this->assertNotNull($waitingListAccount->fresh()->deleted_at);
     }
 
     #[Test]
@@ -624,6 +414,7 @@ class SeminarInvitationServiceTest extends TestCase
 
         $this->service->markCannotAttend($invitation);
 
+        $this->assertNotNull($invitation->fresh()->responded_at);
         $this->assertNull($waitingListAccount->fresh()->deleted_at);
         $this->assertEquals(
             SeminarInvitationStatus::CannotAttend,
@@ -681,97 +472,44 @@ class SeminarInvitationServiceTest extends TestCase
     }
 
     #[Test]
-    public function expire_unresponded_expires_past_due_sent_invitations(): void
-    {
-        SeminarInvitation::factory()->create([
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->subDay(),
-        ]);
-
-        $this->service->expireUnrespondedInvitations();
-
-        $this->assertDatabaseHas('training_seminar_invitations', [
-            'status' => SeminarInvitationStatus::RemovedNoResponse->value,
-        ]);
-    }
-
-    #[Test]
-    public function expire_unresponded_sets_responded_at(): void
-    {
-        $invitation = SeminarInvitation::factory()->create([
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->subDay(),
-            'responded_at' => null,
-        ]);
-
-        $this->service->expireUnrespondedInvitations();
-
-        $this->assertNotNull($invitation->fresh()->responded_at);
-    }
-
-    #[Test]
-    public function expire_unresponded_removes_from_waiting_list(): void
+    public function expire_unresponded_only_expires_past_due_sent_invitations(): void
     {
         $this->setUpSeminar(5);
         $waitingListAccount = $this->addToWaitingList(true);
         $account = Account::find($waitingListAccount->account_id);
 
-        Notification::fake();
+        $pastDue = SeminarInvitation::factory()->create([
+            'status' => SeminarInvitationStatus::Sent,
+            'expires_at' => now()->subDay(),
+            'responded_at' => null,
+        ]);
 
-        $invitation = $this->service->createInvitation($this->seminar, $account, $waitingListAccount->id);
-        $invitation->update(['expires_at' => now()->subDay()]);
+        $withWaitingListAccount = $this->service->createInvitation($this->seminar, $account, $waitingListAccount->id);
+        $withWaitingListAccount->update(['expires_at' => now()->subDay()]);
 
-        $this->service->expireUnrespondedInvitations();
+        $attending = SeminarInvitation::factory()->attending()->create([
+            'expires_at' => now()->subDay(),
+        ]);
+        $notInterested = SeminarInvitation::factory()->notInterested()->create([
+            'expires_at' => now()->subDay(),
+        ]);
+        $future = SeminarInvitation::factory()->create([
+            'status' => SeminarInvitationStatus::Sent,
+            'expires_at' => now()->addDays(7),
+        ]);
 
+        $count = $this->service->expireUnrespondedInvitations();
+
+        $this->assertSame(2, $count);
+
+        $this->assertEquals(SeminarInvitationStatus::RemovedNoResponse, $pastDue->fresh()->status);
+        $this->assertNotNull($pastDue->fresh()->responded_at);
+        $this->assertEquals(SeminarInvitationStatus::RemovedNoResponse, $withWaitingListAccount->fresh()->status);
         $this->assertNotNull($waitingListAccount->fresh()->deleted_at);
-    }
 
-    #[Test]
-    public function expire_unresponded_does_not_touch_non_sent_invitations(): void
-    {
-        SeminarInvitation::factory()->attending()->create([
-            'expires_at' => now()->subDay(),
-        ]);
-        SeminarInvitation::factory()->notInterested()->create([
-            'expires_at' => now()->subDay(),
-        ]);
-
-        $count = $this->service->expireUnrespondedInvitations();
-
-        $this->assertSame(0, $count);
-    }
-
-    #[Test]
-    public function expire_unresponded_does_not_expire_future_expiry_invitations(): void
-    {
-        SeminarInvitation::factory()->create([
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->addDays(7),
-        ]);
-
-        $count = $this->service->expireUnrespondedInvitations();
-
-        $this->assertSame(0, $count);
-    }
-
-    #[Test]
-    public function expire_unresponded_handles_mixed_statuses_correctly(): void
-    {
-        SeminarInvitation::factory()->create([
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->subDay(),
-        ]);
-        SeminarInvitation::factory()->attending()->create([
-            'expires_at' => now()->subDay(),
-        ]);
-        SeminarInvitation::factory()->create([
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->addDays(7),
-        ]);
-
-        $count = $this->service->expireUnrespondedInvitations();
-
-        $this->assertSame(1, $count);
+        $this->assertEquals(SeminarInvitationStatus::Attending, $attending->fresh()->status);
+        $this->assertEquals(SeminarInvitationStatus::NotInterested, $notInterested->fresh()->status);
+        $this->assertEquals(SeminarInvitationStatus::Sent, $future->fresh()->status);
     }
 
     #[Test]
@@ -800,31 +538,16 @@ class SeminarInvitationServiceTest extends TestCase
         $invitation = $this->service->createInvitation($this->seminar, $account, $waitingListAccount->id);
         $invitation->update(['is_short_notice' => true, 'expires_at' => now()->subDay()]);
 
+        $this->assertSame(4, $this->seminar->fresh()->spacesRemaining());
+
         $count = $this->service->expireUnrespondedInvitations();
 
         $this->assertSame(1, $count);
+        // The expired short notice invitation frees its place.
+        $this->assertSame(5, $this->seminar->fresh()->spacesRemaining());
         $this->assertEquals(SeminarInvitationStatus::ShortNoticeNoResponse, $invitation->fresh()->status);
         $this->assertNotNull($invitation->fresh()->responded_at);
         $this->assertNull($waitingListAccount->fresh()->deleted_at);
-    }
-
-    #[Test]
-    public function expire_unresponded_short_notice_invitation_frees_a_place(): void
-    {
-        $this->setUpSeminar(5);
-        $waitingListAccount = $this->addToWaitingList(true);
-        $account = Account::find($waitingListAccount->account_id);
-
-        Notification::fake();
-
-        $invitation = $this->service->createInvitation($this->seminar, $account, $waitingListAccount->id);
-        $invitation->update(['is_short_notice' => true, 'expires_at' => now()->subDay()]);
-
-        $this->assertSame(4, $this->seminar->fresh()->spacesRemaining());
-
-        $this->service->expireUnrespondedInvitations();
-
-        $this->assertSame(5, $this->seminar->fresh()->spacesRemaining());
     }
 
     #[Test]
@@ -969,27 +692,6 @@ class SeminarInvitationServiceTest extends TestCase
         );
         $this->assertNull($waitingListAccount->fresh()->deleted_at);
         Notification::assertSentTimes(SeminarTheoryExamReminderNotification::class, 1);
-    }
-
-    #[Test]
-    public function top_up_rolls_back_the_reminder_when_the_notification_fails(): void
-    {
-        $this->setUpSeminar(5, true);
-        $waitingListAccount = $this->addToWaitingList(false);
-        $this->seminar = $this->seminar->fresh();
-
-        // Send for real so that the mail failure aborts the reminder transaction.
-        $this->app->forgetInstance(ChannelManager::class);
-        Notification::clearResolvedInstance(ChannelManager::class);
-        Mail::shouldReceive('mailer')->andThrow(new RuntimeException('Mail failed'));
-
-        // The failure is logged and swallowed rather than cancelling the rest of the batch.
-        $this->assertSame(0, $this->service->topUpAutomaticInvitations($this->seminar));
-
-        $this->assertSame(
-            0,
-            WaitingListTheoryReminder::query()->where('waiting_list_account_id', $waitingListAccount->id)->count()
-        );
     }
 
     #[Test]

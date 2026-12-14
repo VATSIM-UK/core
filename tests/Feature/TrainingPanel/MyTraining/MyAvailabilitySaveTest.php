@@ -12,15 +12,12 @@ use App\Models\Training\TrainingPlace\AvailabilityLogEntry;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MyAvailabilitySaveTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $studentAccount;
 
     protected Member $studentMember;
@@ -62,8 +59,12 @@ class MyAvailabilitySaveTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_saves_a_painted_range_as_a_new_slot(): void
+    public function it_saves_a_painted_range_as_a_new_slot_and_logs_it_to_every_active_training_place(): void
     {
+        $secondPlace = TrainingPlace::factory()->createQuietly([
+            'account_id' => $this->studentAccount->id,
+        ]);
+
         $tomorrow = now()->addDay()->toDateString();
 
         Livewire::actingAs($this->studentAccount)
@@ -75,6 +76,16 @@ class MyAvailabilitySaveTest extends BaseTrainingPanelTestCase
         $row = Availability::where('account_id', $this->studentAccount->id)->sole();
         $this->assertSame('18:00:00', Carbon::parse($row->getRawOriginal('starts_at'))->format('H:i:s'));
         $this->assertSame('21:00:00', Carbon::parse($row->getRawOriginal('ends_at'))->format('H:i:s'));
+
+        $entry = AvailabilityLogEntry::where('training_place_id', $this->place->id)->sole();
+
+        $this->assertSame('added', $entry->event->value);
+        $this->assertSame("{$tomorrow} 18:00:00", $entry->slot_from->format('Y-m-d H:i:s'));
+        $this->assertSame("{$tomorrow} 21:00:00", $entry->slot_to->format('Y-m-d H:i:s'));
+        $this->assertNull($entry->superseded_at);
+
+        $this->assertSame(2, AvailabilityLogEntry::where('slot_from', "{$tomorrow} 18:00:00")->count());
+        $this->assertSame(1, AvailabilityLogEntry::where('training_place_id', $secondPlace->id)->count());
     }
 
     #[Test]
@@ -110,7 +121,7 @@ class MyAvailabilitySaveTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_merges_two_saved_slots_into_one(): void
+    public function it_merges_two_saved_slots_into_one_and_logs_a_merged_version(): void
     {
         $tomorrow = now()->addDay()->toDateString();
 
@@ -143,24 +154,33 @@ class MyAvailabilitySaveTest extends BaseTrainingPanelTestCase
         $this->assertSame('18:00:00', Carbon::parse($survivor->getRawOriginal('starts_at'))->format('H:i:s'));
         $this->assertSame('21:00:00', Carbon::parse($survivor->getRawOriginal('ends_at'))->format('H:i:s'));
 
+        $merged = AvailabilityLogEntry::where('training_place_id', $this->place->id)
+            ->where('event', 'merged')
+            ->sole();
+
         $this->assertNotNull($first->fresh()->superseded_at);
         $this->assertNotNull($second->fresh()->superseded_at);
+        $this->assertSame("{$tomorrow} 18:00:00", $merged->slot_from->format('Y-m-d H:i:s'));
+        $this->assertSame("{$tomorrow} 21:00:00", $merged->slot_to->format('Y-m-d H:i:s'));
         $this->assertSame(
-            1,
-            AvailabilityLogEntry::where('training_place_id', $this->place->id)->where('event', 'merged')->count(),
+            $first->fresh()->superseded_at->format('Y-m-d H:i:s'),
+            $merged->created_at->format('Y-m-d H:i:s'),
+            'Shared timestamp invariant broken.',
         );
     }
 
     #[Test]
-    public function it_skips_and_reports_runs_under_forty_five_minutes(): void
+    public function it_skips_runs_under_forty_five_minutes_but_keeps_them_painted(): void
     {
         $tomorrow = now()->addDay()->toDateString();
+        $cells = $this->cells($tomorrow, '18:00', 2);
 
         Livewire::actingAs($this->studentAccount)
             ->test(MyAvailability::class)
-            ->set('data.availability', $this->cells($tomorrow, '18:00', 2))
+            ->set('data.availability', $cells)
             ->call('save')
-            ->assertReturned(true);
+            ->assertReturned(true)
+            ->assertSet('data.availability', $cells);
 
         $this->assertSame(0, Availability::where('account_id', $this->studentAccount->id)->count());
     }
@@ -344,19 +364,6 @@ class MyAvailabilitySaveTest extends BaseTrainingPanelTestCase
         $this->assertNotNull($other->fresh());
         $remaining = Availability::where('account_id', $this->studentAccount->id)->where('id', '!=', $other->id)->sole();
         $this->assertSame('12:00:00', Carbon::parse($remaining->getRawOriginal('starts_at'))->format('H:i:s'));
-    }
-
-    #[Test]
-    public function it_keeps_unsaved_short_runs_painted_after_saving(): void
-    {
-        $tomorrow = now()->addDay()->toDateString();
-        $cells = $this->cells($tomorrow, '18:00', 2);
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('data.availability', $cells)
-            ->call('save')
-            ->assertSet('data.availability', $cells);
     }
 
     #[Test]

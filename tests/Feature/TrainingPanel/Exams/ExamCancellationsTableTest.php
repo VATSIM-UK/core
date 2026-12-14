@@ -9,18 +9,15 @@ use App\Models\Cts\CancelReason;
 use App\Models\Cts\ExamBooking;
 use App\Models\Cts\Member;
 use App\Models\Mship\Account;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class ExamCancellationsTableTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     private function createCancellation(string $examType, string $reason = 'Test Reason'): CancelReason
     {
-        $studentAccount = Account::factory()->create();
+        $studentAccount = Account::factory()->createQuietly();
         $student = Member::factory()->create(['cid' => $studentAccount->id]);
 
         $booking = ExamBooking::factory()->create([
@@ -39,14 +36,6 @@ class ExamCancellationsTableTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_renders_successfully(): void
-    {
-        Livewire::actingAs($this->panelUser)
-            ->test(ExamCancellationsTable::class)
-            ->assertStatus(200);
-    }
-
-    #[Test]
     public function it_shows_cancellations_the_user_has_permission_to_see(): void
     {
         $this->panelUser->givePermissionTo('training.exams.conduct.twr');
@@ -54,10 +43,16 @@ class ExamCancellationsTableTest extends BaseTrainingPanelTestCase
         $twrCancellation = $this->createCancellation('twr', 'Tower Cancellation');
         $appCancellation = $this->createCancellation('app', 'Approach Cancellation');
 
+        $mentoringCancellation = CancelReason::factory()->create([
+            'sesh_type' => 'ME',
+            'reason' => 'Mentoring Cancelled',
+        ]);
+
         Livewire::actingAs($this->panelUser)
             ->test(ExamCancellationsTable::class)
+            ->assertSuccessful()
             ->assertCanSeeTableRecords([$twrCancellation])
-            ->assertCanNotSeeTableRecords([$appCancellation]);
+            ->assertCanNotSeeTableRecords([$appCancellation, $mentoringCancellation]);
     }
 
     #[Test]
@@ -78,23 +73,5 @@ class ExamCancellationsTableTest extends BaseTrainingPanelTestCase
             ])
             ->assertCanSeeTableRecords([$anotherCancellation])
             ->assertCanNotSeeTableRecords([$twrCancellation]);
-    }
-
-    #[Test]
-    public function it_does_not_show_mentoring_cancellations(): void
-    {
-        $this->panelUser->givePermissionTo('training.exams.conduct.twr');
-
-        $examCancellation = $this->createCancellation('twr');
-
-        $mentoringCancellation = CancelReason::factory()->create([
-            'sesh_type' => 'ME',
-            'reason' => 'Mentoring Cancelled',
-        ]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(ExamCancellationsTable::class)
-            ->assertCanSeeTableRecords([$examCancellation])
-            ->assertCanNotSeeTableRecords([$mentoringCancellation]);
     }
 }

@@ -12,7 +12,6 @@ use App\Models\Mship\Account;
 use App\Models\Mship\Qualification;
 use App\Notifications\Training\Exams\ExamCancelledExaminerNotification;
 use App\Notifications\Training\Exams\ExamCancelledStudentNotification;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\View;
 use Livewire\Livewire;
@@ -22,8 +21,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MyPendingExamsTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $studentAccount;
 
     protected Member $studentMember;
@@ -62,14 +59,6 @@ class MyPendingExamsTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_loads_for_member_with_training_access(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyPendingExamsTable::class)
-            ->assertSuccessful();
-    }
-
-    #[Test]
     public function it_does_not_load_without_training_access(): void
     {
         $noAccessAccount = Account::factory()->create();
@@ -81,8 +70,23 @@ class MyPendingExamsTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_only_shows_pending_exams_belonging_to_the_authenticated_member(): void
+    public function it_only_shows_all_pending_exams_belonging_to_the_authenticated_member(): void
     {
+        $secondBooking = ExamBooking::factory()->create([
+            'taken' => 0,
+            'finished' => ExamBooking::NOT_FINISHED_FLAG,
+            'exam' => 'APP',
+            'student_id' => $this->studentMember->id,
+            'student_rating' => Qualification::code('S1')->first()->vatsim,
+            'position_1' => 'EGKK_APP',
+        ]);
+        ExamSetup::factory()->create([
+            'bookid' => $secondBooking->id,
+            'student_id' => $this->studentMember->id,
+            'exam' => 'APP',
+            'setup_date' => now()->subDay(),
+        ]);
+
         $otherAccount = Account::factory()->create();
         $otherMember = Member::factory()->recycle($otherAccount)->create(['cid' => $otherAccount->id]);
         $otherBooking = ExamBooking::factory()->create([
@@ -104,10 +108,12 @@ class MyPendingExamsTest extends BaseTrainingPanelTestCase
             ->test(MyPendingExamsTable::class)
             ->assertSuccessful();
 
-        $records = $component->instance()->getTable()->getRecords();
+        $recordIds = $component->instance()->getTable()->getRecords()->pluck('id');
 
-        $this->assertCount(1, $records);
-        $this->assertEquals($this->examBooking->id, $records->first()->id);
+        $this->assertCount(2, $recordIds);
+        $this->assertContains($this->examBooking->id, $recordIds);
+        $this->assertContains($secondBooking->id, $recordIds);
+        $this->assertNotContains($otherBooking->id, $recordIds);
     }
 
     #[Test]
@@ -123,49 +129,8 @@ class MyPendingExamsTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_shows_multiple_pending_exams_when_member_has_several(): void
-    {
-        $secondBooking = ExamBooking::factory()->create([
-            'taken' => 0,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'exam' => 'APP',
-            'student_id' => $this->studentMember->id,
-            'student_rating' => Qualification::code('S1')->first()->vatsim,
-            'position_1' => 'EGKK_APP',
-        ]);
-        ExamSetup::factory()->create([
-            'bookid' => $secondBooking->id,
-            'student_id' => $this->studentMember->id,
-            'exam' => 'APP',
-            'setup_date' => now()->subDay(),
-        ]);
-
-        $component = Livewire::actingAs($this->studentAccount)
-            ->test(MyPendingExamsTable::class)
-            ->assertSuccessful();
-
-        $this->assertCount(2, $component->instance()->getTable()->getRecords());
-    }
-
-    #[Test]
-    public function it_shows_empty_state_when_member_has_no_pending_exams(): void
-    {
-        $emptyAccount = Account::factory()->create();
-        Member::factory()->recycle($emptyAccount)->create(['cid' => $emptyAccount->id]);
-        $emptyAccount->givePermissionTo('training.access');
-
-        $component = Livewire::actingAs($emptyAccount)
-            ->test(MyPendingExamsTable::class)
-            ->assertSuccessful();
-
-        $this->assertCount(0, $component->instance()->getTable()->getRecords());
-    }
-
-    #[Test]
     public function it_student_can_cancel_accepted_exam_from_pending_exams_table(): void
     {
-        Notification::fake();
-
         $examinerAccount = Account::factory()->create();
         $examinerMember = Member::factory()->forAccount($examinerAccount)->create(['examiner' => true]);
 

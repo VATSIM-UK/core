@@ -5,11 +5,16 @@ namespace Tests\Feature\Training;
 use App\Models\Mship\Account;
 use App\Models\Permission;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
+/**
+ * Covers a one-off migration: CI only runs the `migration` group when a change touches database/.
+ */
+#[Group('migration')]
 class PrefixWaitingListAndTrainingPlacePermissionsTest extends TestCase
 {
     #[Test]

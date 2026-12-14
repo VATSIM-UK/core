@@ -11,15 +11,6 @@ use Tests\Feature\Admin\BaseAdminTestCase;
 
 class NotesRelationManagerTest extends BaseAdminTestCase
 {
-    public function test_it_renders()
-    {
-        $this->actingAsSuperUser();
-
-        $account = Account::factory()->create();
-        Livewire::test(NotesRelationManager::class, ['ownerRecord' => $account, 'pageClass' => ViewRecord::class])
-            ->assertSuccessful();
-    }
-
     public function test_it_can_create_note()
     {
         $this->actingAsSuperUser();

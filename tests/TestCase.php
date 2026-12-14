@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Sleep;
 use Spatie\Permission\Models\Role;
 
 abstract class TestCase extends BaseTestCase
@@ -22,6 +23,11 @@ abstract class TestCase extends BaseTestCase
     private $user;
 
     protected $connectionsToTransact = [null, 'cts']; // Default and CTS database connections
+
+    /**
+     * Whether the baseline seed data has been committed for this test process.
+     */
+    private static bool $seeded = false;
 
     protected function setUp(): void
     {
@@ -40,12 +46,28 @@ abstract class TestCase extends BaseTestCase
         Carbon::setTestNow($now);
         $this->knownDate = $now;
 
-        $this->seed();
-
         // Force regeneration of permissions cache
         $this->app->make(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
 
         \Illuminate\Support\Facades\Notification::fake();
+
+        // Never really sleep in tests (e.g. Discord rate-limit backoff)
+        Sleep::fake();
+    }
+
+    /**
+     * Seed once per process, before the per-test transaction opens, so the roles and
+     * permissions are committed and shared by every test instead of re-seeded each time.
+     * In parallel runs the process database has already been selected by this point.
+     */
+    protected function setUpTraits()
+    {
+        if (! self::$seeded) {
+            $this->seed();
+            self::$seeded = true;
+        }
+
+        return parent::setUpTraits();
     }
 
     public function __get($name)

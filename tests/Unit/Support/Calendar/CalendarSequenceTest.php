@@ -7,7 +7,7 @@ namespace Tests\Unit\Support\Calendar;
 use App\Models\Cts\Session;
 use App\Support\Calendar\CalendarSequence;
 use PHPUnit\Framework\Attributes\Test;
-use Tests\TestCase;
+use PHPUnit\Framework\TestCase;
 
 class CalendarSequenceTest extends TestCase
 {

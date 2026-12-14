@@ -19,7 +19,7 @@ class EndorsementRequestCreateTest extends BaseTrainingPanelTestCase
 {
     public function test_list_page_loads_when_many_accounts_exist_without_endorsement_requests(): void
     {
-        Account::factory()->count(50)->create();
+        Account::factory()->count(50)->createQuietly();
 
         $accountWithRequest = Account::factory()->create();
         $positionGroup = PositionGroup::factory()->create();
@@ -39,7 +39,7 @@ class EndorsementRequestCreateTest extends BaseTrainingPanelTestCase
             ->assertCanSeeTableRecords([$endorsementRequest]);
     }
 
-    public function test_create_not_visible_when_no_create_permission()
+    public function test_create_only_visible_with_create_permission()
     {
         $userWithoutPermission = Account::factory()->createQuietly();
         $userWithoutPermission->givePermissionTo('endorsement-request.access');
@@ -47,14 +47,11 @@ class EndorsementRequestCreateTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($userWithoutPermission);
         Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
             ->assertDontSee('New endorsement request');
-    }
 
-    public function test_create_visible_when_create_permission()
-    {
-        $this->actingAs($this->panelUser);
         $this->panelUser->givePermissionTo('endorsement-request.access');
         $this->panelUser->givePermissionTo('endorsement-request.create.*');
 
+        Livewire::actingAs($this->panelUser->fresh());
         Livewire::test(ResourceTable::class, ['resource' => EndorsementRequestResource::class])
             ->assertSee('New endorsement request');
     }
@@ -69,31 +66,6 @@ class EndorsementRequestCreateTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($userWithoutPermission);
         Livewire::test(CreateEndorsementRequest::class)
             ->assertForbidden();
-    }
-
-    public function test_can_create_endorsement_request_for_position_group()
-    {
-        $accountRequestingFor = Account::factory()->create();
-        $positionGroup = PositionGroup::factory()->create();
-
-        $this->actingAs($this->panelUser);
-        $this->panelUser->givePermissionTo('endorsement-request.access');
-        $this->panelUser->givePermissionTo('endorsement-request.create.*');
-        Livewire::test(CreateEndorsementRequest::class)
-            // check if the position group is visible
-            ->set('data.endorsable_type', 'App\Models\Atc\PositionGroup')
-            ->set('data.account_id', $accountRequestingFor->id)
-            ->set('data.endorsable_id', $positionGroup->id)
-            ->assertSee($positionGroup->name)
-            ->set('data.notes', 'This is a test note')
-            ->call('create');
-
-        $this->assertDatabaseHas('endorsement_requests', [
-            'account_id' => $accountRequestingFor->id,
-            'endorsable_id' => $positionGroup->id,
-            'endorsable_type' => 'App\Models\Atc\PositionGroup',
-            'notes' => 'This is a test note',
-        ]);
     }
 
     public function test_can_create_endorsement_request_for_temporarily_endorsable_position()
@@ -123,10 +95,8 @@ class EndorsementRequestCreateTest extends BaseTrainingPanelTestCase
         ]);
     }
 
-    public function test_sends_notifications_to_all_with_permission_when_request_created()
+    public function test_can_create_endorsement_request_for_position_group_and_notifies_all_with_permission()
     {
-        Notification::fake();
-
         $accountRequestingFor = Account::factory()->create();
         $positionGroup = PositionGroup::factory()->create();
 
@@ -142,11 +112,20 @@ class EndorsementRequestCreateTest extends BaseTrainingPanelTestCase
         $this->panelUser->givePermissionTo('endorsement-request.approve.*');
 
         Livewire::test(CreateEndorsementRequest::class)
+            // check if the position group is visible
             ->set('data.endorsable_type', 'App\Models\Atc\PositionGroup')
             ->set('data.account_id', $accountRequestingFor->id)
             ->set('data.endorsable_id', $positionGroup->id)
+            ->assertSee($positionGroup->name)
             ->set('data.notes', 'This is a test note')
             ->call('create');
+
+        $this->assertDatabaseHas('endorsement_requests', [
+            'account_id' => $accountRequestingFor->id,
+            'endorsable_id' => $positionGroup->id,
+            'endorsable_type' => 'App\Models\Atc\PositionGroup',
+            'notes' => 'This is a test note',
+        ]);
 
         Notification::assertSentTo($otherUserWithPermission, EndorsementRequestCreated::class);
         Notification::assertSentTo($this->panelUser, EndorsementRequestCreated::class);

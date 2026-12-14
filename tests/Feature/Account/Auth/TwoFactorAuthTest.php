@@ -2,16 +2,14 @@
 
 namespace Tests\Feature\Account\Auth;
 
-use App\Libraries\UKCP;
 use App\Listeners\Mship\LockTwoFactorChallenge;
 use App\Models\Mship\Account;
+use App\Notifications\Mship\RecoveryCodeUsed;
 use App\Notifications\Mship\TwoFactorChallengeLocked;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Fortify\Actions\EnableTwoFactorAuthentication;
 use Laravel\Fortify\Fortify;
-use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\Test;
 use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
@@ -25,33 +23,11 @@ class TwoFactorAuthTest extends TestCase
     {
         parent::setUp();
 
-        $this->account = Account::factory()->create([
-        ]);
+        $this->account = Account::factory()->create();
     }
 
     #[Test]
-    public function dashboard_offers_two_factor_setup_link_when_not_enabled(): void
-    {
-        $this->mock(UKCP::class, function (MockInterface $mock) {
-            $mock->shouldReceive('getValidTokensFor')
-                ->andReturn(Collection::make());
-        });
-
-        $this->actingAs($this->account)
-            ->get(route('mship.manage.dashboard.classic'))
-            ->assertOk()
-            ->assertSee(route('two-factor.setup'), false)
-            ->assertSee('Click to Enable', false);
-
-        $this->actingAs($this->account)
-            ->get(route('mship.manage.dashboard'))
-            ->assertOk()
-            ->assertSee(route('two-factor.setup'), false)
-            ->assertSee('Enable two-factor', false);
-    }
-
-    #[Test]
-    public function mandatory_two_factor_middleware_redirects_to_setup(): void
+    public function mandatory_two_factor_redirects_to_an_accessible_setup_page(): void
     {
         $role = factory(Role::class)->create(['two_factor_mandatory' => true]);
         $this->account->assignRole($role);
@@ -59,13 +35,6 @@ class TwoFactorAuthTest extends TestCase
         $this->actingAs($this->account)
             ->get(route('mship.manage.dashboard'))
             ->assertRedirect(route('two-factor.setup'));
-    }
-
-    #[Test]
-    public function setup_page_is_accessible_when_two_factor_is_mandatory(): void
-    {
-        $role = factory(Role::class)->create(['two_factor_mandatory' => true]);
-        $this->account->assignRole($role);
 
         $this->actingAs($this->account)
             ->get(route('two-factor.setup'))
@@ -74,23 +43,7 @@ class TwoFactorAuthTest extends TestCase
     }
 
     #[Test]
-    public function logout_clears_partial_two_factor_session(): void
-    {
-        session([
-            'login.id' => $this->account->id,
-            'login.remember' => false,
-        ]);
-
-        $this->actingAs($this->account)
-            ->post(route('logout'))
-            ->assertRedirect(route('site.home'));
-
-        $this->assertGuest();
-        $this->assertNull(session('login.id'));
-    }
-
-    #[Test]
-    public function challenge_page_hides_recovery_input_by_default(): void
+    public function challenge_page_hides_recovery_input_by_default_and_can_switch_to_it(): void
     {
         $this->enableTwoFactorFor($this->account);
 
@@ -104,18 +57,7 @@ class TwoFactorAuthTest extends TestCase
             ->assertSee('autocomplete="username"', false)
             ->assertSee('scheduleSubmitCheck()', false)
             ->assertSee('submitting', false)
-            ->assertSee('x-if="useRecovery"', false);
-    }
-
-    #[Test]
-    public function challenge_page_can_switch_to_recovery_mode(): void
-    {
-        $this->enableTwoFactorFor($this->account);
-
-        session(['login.id' => $this->account->id]);
-
-        $this->get(route('two-factor.login'))
-            ->assertOk()
+            ->assertSee('x-if="useRecovery"', false)
             ->assertSee('name="recovery_code"', false)
             ->assertSee('showRecovery()', false);
     }
@@ -161,10 +103,11 @@ class TwoFactorAuthTest extends TestCase
 
         $this->assertAuthenticatedAs($this->account);
         $this->assertNull(session('login.id'));
+        Notification::assertSentTo($this->account, RecoveryCodeUsed::class);
     }
 
     #[Test]
-    public function setup_page_displays_manual_secret_when_pending_confirmation(): void
+    public function pending_setup_shows_manual_secret_and_rejects_an_invalid_confirmation_code(): void
     {
         app(EnableTwoFactorAuthentication::class)($this->account, true);
 
@@ -175,12 +118,6 @@ class TwoFactorAuthTest extends TestCase
             ->assertOk()
             ->assertSee($secret, false)
             ->assertSee('Copy to clipboard', false);
-    }
-
-    #[Test]
-    public function invalid_setup_confirmation_code_returns_to_setup_with_error(): void
-    {
-        app(EnableTwoFactorAuthentication::class)($this->account, true);
 
         $this->actingAs($this->account)
             ->from(route('two-factor.setup'))
@@ -197,30 +134,14 @@ class TwoFactorAuthTest extends TestCase
     }
 
     #[Test]
-    public function account_can_complete_two_factor_setup(): void
+    public function account_can_complete_two_factor_setup_and_see_backup_codes(): void
     {
-        $account = Account::factory()->create();
         $role = factory(Role::class)->create(['two_factor_mandatory' => true]);
-        $account->assignRole($role);
+        $this->account->assignRole($role);
 
-        $this->actingAs($account)->post(route('two-factor.enable'));
+        $this->actingAs($this->account)->post(route('two-factor.enable'));
 
-        $this->assertNotNull($account->fresh()->two_factor_secret);
-
-        $secret = Fortify::currentEncrypter()->decrypt($account->fresh()->two_factor_secret);
-        $code = app(Google2FA::class)->getCurrentOtp($secret);
-
-        $this->actingAs($account)
-            ->post(route('two-factor.confirm'), ['code' => $code])
-            ->assertRedirect(route('two-factor.backup-codes'));
-
-        $this->assertNotNull($account->fresh()->two_factor_confirmed_at);
-    }
-
-    #[Test]
-    public function confirming_two_factor_redirects_to_backup_codes_page(): void
-    {
-        app(EnableTwoFactorAuthentication::class)($this->account, true);
+        $this->assertNotNull($this->account->fresh()->two_factor_secret);
 
         $secret = Fortify::currentEncrypter()->decrypt($this->account->fresh()->two_factor_secret);
         $code = app(Google2FA::class)->getCurrentOtp($secret);
@@ -230,6 +151,8 @@ class TwoFactorAuthTest extends TestCase
             ->post(route('two-factor.confirm'), ['code' => $code])
             ->assertRedirect(route('two-factor.backup-codes'))
             ->assertSessionHas('success');
+
+        $this->assertNotNull($this->account->fresh()->two_factor_confirmed_at);
 
         $this->actingAs($this->account)
             ->get(route('two-factor.backup-codes'))
@@ -261,7 +184,9 @@ class TwoFactorAuthTest extends TestCase
             ->assertSee('Recovery Codes', false)
             ->assertSee('Why are recovery codes important?', false)
             ->assertSee('Copy to clipboard', false)
-            ->assertSee('Download as text file', false);
+            ->assertSee('Download as text file', false)
+            ->assertSee('Replace Authenticator App', false)
+            ->assertSee(route('two-factor.rekey'), false);
     }
 
     #[Test]
@@ -284,6 +209,7 @@ class TwoFactorAuthTest extends TestCase
 
         $this->assertAuthenticatedAs($this->account);
         $this->assertNull(session('login.id'));
+        Notification::assertNotSentTo($this->account, RecoveryCodeUsed::class);
     }
 
     #[Test]

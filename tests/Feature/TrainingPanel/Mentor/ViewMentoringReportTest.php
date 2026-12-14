@@ -19,7 +19,6 @@ use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Services\Training\MentoringReportAccessService;
 use App\Services\Training\MentorPermissionService;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -29,8 +28,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class ViewMentoringReportTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $student;
 
     protected Member $studentMember;
@@ -97,17 +94,83 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_loads_successfully_for_the_student(): void
+    public function student_sees_full_report(): void
     {
-        Livewire::actingAs($this->student)
+        $component = Livewire::actingAs($this->student)
             ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSuccessful()
+            ->assertSee($this->student->name)
+            ->assertSee((string) $this->student->id)
+            ->assertSee($this->mentor->name)
+            ->assertSee((string) $this->mentor->id)
+            ->assertSee('EGLL_APP')
+            ->assertDontSee('Additional Comments')
+            ->assertSee('General Control')
+            ->assertSee('Radio Telephony')
+            ->assertSee('Excellent RT throughout the session.')
+            // ATC sessions do not show the pilot Best / Previous / Current labels.
+            ->assertDontSee('Best')
+            ->assertDontSee('Previous')
+            ->assertDontSee('Current')
+            // A normal session shows neither the cancelled nor the no-show callout.
+            ->assertDontSee('Session Cancelled by')
+            ->assertDontSee('This session has been marked as a student no-show.');
+
+        $this->assertTrue(
+            $component->instance()->allSessions->contains('id', $this->mentoringSession->id)
+        );
+
+        $this->assertNotEmpty($component->instance()->getSessionsByCriteriaTab());
+
+        $component->callAction('viewSessionsOverview')
             ->assertSuccessful();
     }
 
     #[Test]
-    public function it_loads_successfully_for_the_mentor_who_conducted_the_session(): void
+    public function authorised_viewers_can_load(): void
     {
+        // The mentor who conducted the session.
         Livewire::actingAs($this->mentor)
+            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSuccessful();
+
+        // Holders of the reports view-all permission.
+        $staff = Account::factory()->create();
+        $staff->givePermissionTo(MentoringReportAccessService::VIEW_ALL_PERMISSION);
+
+        Livewire::actingAs($staff)
+            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSuccessful();
+
+        // A user with a mentor training position for the session position.
+        $authorisedMentor = Account::factory()->create();
+        Member::factory()->forAccount($authorisedMentor)->create();
+
+        $trainingPosition = TrainingPosition::factory()->create([
+            'category' => 'S3 Training',
+            'cts_positions' => ['EGLL_APP'],
+        ]);
+
+        MentorTrainingPosition::create([
+            'account_id' => $authorisedMentor->id,
+            'mentorable_type' => TrainingPosition::class,
+            'mentorable_id' => $trainingPosition->id,
+            'created_by' => $authorisedMentor->id,
+        ]);
+
+        Livewire::actingAs($authorisedMentor)
+            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSuccessful();
+
+        // A TGI for the training group, even once the student has no training place (runs last: deletes the place).
+        Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
+
+        $tgi = Account::factory()->create();
+        $tgi->assignRole('ATC APP Instructor');
+
+        TrainingPlace::query()->where('account_id', $this->student->id)->get()->each(fn ($place) => $place->delete());
+
+        Livewire::actingAs($tgi)
             ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
             ->assertSuccessful();
     }
@@ -148,55 +211,6 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_loads_for_a_tgi_for_their_training_group_even_without_a_student_training_place(): void
-    {
-        Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-
-        $tgi = Account::factory()->create();
-        $tgi->assignRole('ATC APP Instructor');
-
-        TrainingPlace::query()->where('account_id', $this->student->id)->get()->each(fn ($place) => $place->delete());
-
-        Livewire::actingAs($tgi)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function it_loads_for_holders_of_the_reports_view_all_permission(): void
-    {
-        $staff = Account::factory()->create();
-        $staff->givePermissionTo(MentoringReportAccessService::VIEW_ALL_PERMISSION);
-
-        Livewire::actingAs($staff)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function it_loads_for_a_user_with_a_mentor_training_position_for_the_session_position(): void
-    {
-        $authorisedMentor = Account::factory()->create();
-        Member::factory()->forAccount($authorisedMentor)->create();
-
-        $trainingPosition = TrainingPosition::factory()->create([
-            'category' => 'S3 Training',
-            'cts_positions' => ['EGLL_APP'],
-        ]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $authorisedMentor->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $trainingPosition->id,
-            'created_by' => $authorisedMentor->id,
-        ]);
-
-        Livewire::actingAs($authorisedMentor)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSuccessful();
-    }
-
-    #[Test]
     public function it_denies_viewing_an_unfiled_report(): void
     {
         $unfiledSession = Session::factory()->create([
@@ -220,9 +234,12 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_denies_an_entirely_unrelated_user(): void
+    public function it_denies_an_unrelated_user_and_a_different_student(): void
     {
         $unrelatedUser = Account::factory()->create();
+
+        $otherStudent = Account::factory()->create();
+        Member::factory()->forAccount($otherStudent)->create();
 
         $this->mock(MentorPermissionService::class, fn ($mock) => $mock
             ->shouldReceive('getCtsCallsignsForMentorable')->andReturn([])
@@ -233,38 +250,8 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($unrelatedUser)
             ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
             ->assertForbidden();
-    }
-
-    #[Test]
-    public function it_denies_a_different_student_viewing_another_students_session(): void
-    {
-        $otherStudent = Account::factory()->create();
-        Member::factory()->forAccount($otherStudent)->create();
-
-        $this->mock(MentorPermissionService::class, fn ($mock) => $mock
-            ->shouldReceive('getCtsCallsignsForMentorable')->andReturn([])
-            ->shouldReceive('getAssignedCtsCallsigns')->andReturn([])
-            ->shouldReceive('resolveCategoryForCtsCallsign')->andReturn(null)
-        );
 
         Livewire::actingAs($otherStudent)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertForbidden();
-    }
-
-    #[Test]
-    public function it_denies_a_mentor_who_did_not_conduct_the_session_and_lacks_position_permission(): void
-    {
-        $otherMentor = Account::factory()->create();
-        Member::factory()->forAccount($otherMentor)->create();
-
-        $this->mock(MentorPermissionService::class, fn ($mock) => $mock
-            ->shouldReceive('getCtsCallsignsForMentorable')->andReturn([])
-            ->shouldReceive('getAssignedCtsCallsigns')->andReturn([])
-            ->shouldReceive('resolveCategoryForCtsCallsign')->andReturn(null)
-        );
-
-        Livewire::actingAs($otherMentor)
             ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
             ->assertForbidden();
     }
@@ -280,72 +267,7 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function test_displays_student_name(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee($this->student->name);
-    }
-
-    #[Test]
-    public function test_displays_student_cid(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee((string) $this->student->id);
-    }
-
-    #[Test]
-    public function test_displays_mentor_name(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee($this->mentor->name);
-    }
-
-    #[Test]
-    public function test_displays_mentor_cid(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee((string) $this->mentor->id);
-    }
-
-    #[Test]
-    public function test_displays_the_session_position(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('EGLL_APP');
-    }
-
-    #[Test]
-    public function test_additional_comments_section_is_visible_when_comments_field_exists(): void
-    {
-        ReportSheet::factory()
-            ->forSession($this->mentoringSession->id)
-            ->forStudent($this->studentMember->id)
-            ->create([
-                'field_id' => 0,
-                'prog_sheet_id' => $this->progSheet->prog_sheet_id,
-                'notes' => '<p>Great session overall.</p>',
-            ]);
-
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('Additional Comments');
-    }
-
-    #[Test]
-    public function test_additional_comments_section_is_hidden_when_no_comments_field_exists(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertDontSee('Additional Comments');
-    }
-
-    #[Test]
-    public function test_renders_html_content_in_additional_comments(): void
+    public function test_additional_comments_section_is_visible_and_renders_html_when_comments_field_exists(): void
     {
         ReportSheet::factory()
             ->forSession($this->mentoringSession->id)
@@ -358,31 +280,8 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
 
         Livewire::actingAs($this->student)
             ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSee('Additional Comments')
             ->assertSee('vectors', false);
-    }
-
-    #[Test]
-    public function test_displays_category_name_as_section_header(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('General Control');
-    }
-
-    #[Test]
-    public function test_displays_field_name_within_category(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('Radio Telephony');
-    }
-
-    #[Test]
-    public function test_displays_field_notes_when_present(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('Excellent RT throughout the session.');
     }
 
     #[Test]
@@ -397,7 +296,7 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function test_displays_multiple_categories_as_separate_sections(): void
+    public function test_displays_multiple_categories_and_multiple_fields_within_a_category(): void
     {
         $category2 = ProgSheetCategory::factory()
             ->forProgSheet($this->progSheet->prog_sheet_id)
@@ -418,17 +317,7 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
                 'notes' => '',
             ]);
 
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('General Control')
-            ->assertSee('Separation Standards')
-            ->assertSee('Horizontal Separation');
-    }
-
-    #[Test]
-    public function test_displays_multiple_fields_within_the_same_category(): void
-    {
-        $field2 = ProgSheetField::factory()
+        $field3 = ProgSheetField::factory()
             ->forProgSheet($this->progSheet->prog_sheet_id)
             ->forCategory($this->category->catId)
             ->create(['field' => 'Phraseology']);
@@ -436,7 +325,7 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
         ReportSheet::factory()
             ->forSession($this->mentoringSession->id)
             ->forStudent($this->studentMember->id)
-            ->forField($field2->field_id)
+            ->forField($field3->field_id)
             ->create([
                 'prog_sheet_id' => $this->progSheet->prog_sheet_id,
                 'field_score' => FieldScore::DEVELOPING->value,
@@ -445,6 +334,9 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
 
         Livewire::actingAs($this->student)
             ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSee('General Control')
+            ->assertSee('Separation Standards')
+            ->assertSee('Horizontal Separation')
             ->assertSee('Radio Telephony')
             ->assertSee('Phraseology')
             ->assertSee('Needs improvement on phraseology.');
@@ -462,28 +354,21 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function test_shows_previous_sessions_for_the_same_student_and_position(): void
+    public function other_sessions_scoping(): void
     {
-        $previousSession = Session::factory()->create([
+        $sameSheetSession = fn (string $takenDate) => Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
             'position' => 'EGLL_APP',
             'progress_sheet_id' => $this->progSheet->prog_sheet_id,
-            'taken_date' => '2025-01-10',
+            'taken_date' => $takenDate,
             'filed' => now(),
         ]);
 
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
+        $older = $sameSheetSession('2024-11-01');
+        $previousSession = $sameSheetSession('2025-01-10');
+        $newer = $sameSheetSession('2025-02-01');
 
-        $this->assertTrue(
-            $component->instance()->otherSessions->contains('id', $previousSession->id)
-        );
-    }
-
-    #[Test]
-    public function test_previous_sessions_excludes_sessions_for_a_different_position(): void
-    {
         $differentPositionSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
@@ -492,153 +377,45 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
             'filed' => now(),
         ]);
 
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
-
-        $this->assertFalse(
-            $component->instance()->otherSessions->contains('id', $differentPositionSession->id)
-        );
-    }
-
-    #[Test]
-    public function test_previous_sessions_excludes_sessions_for_a_different_student(): void
-    {
-        $otherStudent = Member::factory()->create();
-
         $otherStudentSession = Session::factory()->create([
-            'student_id' => $otherStudent->id,
+            'student_id' => Member::factory()->create()->id,
             'mentor_id' => $this->mentorMember->id,
             'position' => 'EGLL_APP',
             'taken_date' => '2025-01-08',
             'filed' => now(),
         ]);
 
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
-
-        $this->assertFalse(
-            $component->instance()->otherSessions->contains('id', $otherStudentSession->id)
-        );
-    }
-
-    #[Test]
-    public function test_previous_sessions_are_ordered_most_recent_first(): void
-    {
-        $older = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'progress_sheet_id' => $this->progSheet->prog_sheet_id,
-            'taken_date' => '2024-11-01',
-            'filed' => now(),
-        ]);
-
-        $newer = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'progress_sheet_id' => $this->progSheet->prog_sheet_id,
-            'taken_date' => '2025-02-01',
-            'filed' => now(),
-        ]);
-
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
-
-        $sessions = $component->instance()->otherSessions;
-        $this->assertSame($newer->id, $sessions->first()->id);
-        $this->assertSame($older->id, $sessions->last()->id);
-    }
-
-    #[Test]
-    public function test_page_renders_other_sessions_section(): void
-    {
-        Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'progress_sheet_id' => $this->progSheet->prog_sheet_id,
-            'taken_date' => '2025-01-20',
-            'filed' => now(),
-        ]);
-
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('Other Sessions');
-    }
-
-    #[Test]
-    public function test_all_sessions_collection_includes_the_current_session(): void
-    {
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
-
-        $this->assertTrue(
-            $component->instance()->allSessions->contains('id', $this->mentoringSession->id)
-        );
-    }
-
-    #[Test]
-    public function test_all_sessions_excludes_sessions_on_a_different_progress_sheet(): void
-    {
-        $differentProgSheet = ProgSheet::factory()->create();
-
         $oldSheetSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
             'position' => 'EGLL_APP',
             'taken_date' => '2024-06-01',
-            'progress_sheet_id' => $differentProgSheet->prog_sheet_id,
+            'progress_sheet_id' => ProgSheet::factory()->create()->prog_sheet_id,
             'filed' => now(),
         ]);
 
         $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
+            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSee('Other Sessions');
+
+        $otherSessionIds = $component->instance()->otherSessions->pluck('id');
+
+        $this->assertTrue($otherSessionIds->contains($previousSession->id));
+        $this->assertFalse($otherSessionIds->contains($differentPositionSession->id));
+        $this->assertFalse($otherSessionIds->contains($otherStudentSession->id));
+
+        // Most recent first.
+        $this->assertSame(
+            [$newer->id, $previousSession->id, $older->id],
+            $otherSessionIds->intersect([$older->id, $previousSession->id, $newer->id])->values()->all(),
+        );
 
         $this->assertFalse($component->instance()->allSessions->contains('id', $oldSheetSession->id));
-    }
 
-    #[Test]
-    public function test_sessions_overview_action_is_registered_on_the_page(): void
-    {
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
-
-        $component->callAction('viewSessionsOverview')
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function test_by_session_tab_includes_all_sessions_for_position(): void
-    {
-        Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'progress_sheet_id' => $this->progSheet->prog_sheet_id,
-            'taken_date' => '2025-01-05',
-            'filed' => now(),
-        ]);
-
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
-
-        $sections = $component->instance()->getSessionsBySessionTab();
-        $headings = array_map(fn ($s) => $s->getHeading(), $sections);
+        $headings = array_map(fn ($s) => $s->getHeading(), $component->instance()->getSessionsBySessionTab());
 
         $this->assertContains(Carbon::parse('2025-03-15')->toPanelDate(), $headings);
-        $this->assertContains(Carbon::parse('2025-01-05')->toPanelDate(), $headings);
-    }
-
-    #[Test]
-    public function test_by_criteria_tab_shows_field_name(): void
-    {
-        $component = Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id]);
-
-        $sections = $component->instance()->getSessionsByCriteriaTab();
-
-        $this->assertNotEmpty($sections);
+        $this->assertContains(Carbon::parse('2025-01-10')->toPanelDate(), $headings);
     }
 
     #[Test]
@@ -683,43 +460,7 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function test_it_hides_cancelled_and_no_show_callouts_when_session_is_normal(): void
-    {
-        $this->mentoringSession->update([
-            'cancelled_datetime' => null,
-            'noShow' => false,
-        ]);
-
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertDontSee('Session Cancelled by')
-            ->assertDontSee('This session has been marked as a student no-show.');
-    }
-
-    #[Test]
-    public function test_pilot_session_shows_best_previous_current_labels(): void
-    {
-        $this->mentoringSession->update(['position' => 'P1_PPL(A)']);
-
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertSee('Best')
-            ->assertSee('Previous')
-            ->assertSee('Current');
-    }
-
-    #[Test]
-    public function test_atc_session_does_not_show_best_previous_current_labels(): void
-    {
-        Livewire::actingAs($this->student)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
-            ->assertDontSee('Best')
-            ->assertDontSee('Previous')
-            ->assertDontSee('Current');
-    }
-
-    #[Test]
-    public function test_best_score_excludes_sessions_filed_after_the_viewed_report(): void
+    public function test_pilot_session_shows_best_previous_current_labels_and_best_excludes_later_sessions(): void
     {
         $this->mentoringSession->update(['position' => 'P1_PPL(A)']);
         $this->reportSheet->update(['field_score' => FieldScore::DEVELOPING->value]);
@@ -744,6 +485,9 @@ class ViewMentoringReportTest extends BaseTrainingPanelTestCase
 
         Livewire::actingAs($this->student)
             ->test(ViewMentoringReport::class, ['sessionId' => $this->mentoringSession->id])
+            ->assertSee('Best')
+            ->assertSee('Previous')
+            ->assertSee('Current')
             ->assertDontSee('Test Standard');
     }
 

@@ -3,62 +3,34 @@
 namespace Tests\Feature\Training;
 
 use App\Models\Training\WaitingList\WaitingListRetentionCheck;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class RetentionCheckTokenTest extends TestCase
 {
-    use DatabaseTransactions;
-
     #[Test]
-    public function it_redirects_to_fail_with_no_token()
-    {
-        $this->actingAs($this->user)
-            ->get(route('mship.waiting-lists.retention.token'))
-            ->assertStatus(302)
-            ->assertRedirect(route('mship.waiting-lists.retention.fail'));
-    }
-
-    #[Test]
-    public function it_redirects_to_fail_with_invalid_token()
-    {
-        $this->actingAs($this->user)
-            ->get(route('mship.waiting-lists.retention.token', ['token' => 'invalid']))
-            ->assertStatus(302)
-            ->assertRedirect(route('mship.waiting-lists.retention.fail'));
-    }
-
-    #[Test]
-    public function it_redirects_to_fail_with_processed_expired_token()
+    public function it_redirects_to_fail_with_a_missing_invalid_or_expired_token()
     {
         WaitingListRetentionCheck::factory()->create([
-            'token' => 'expired-token',
+            'token' => 'processed-expired-token',
             'expires_at' => now()->subDays(1),
             'response_at' => null,
             'status' => WaitingListRetentionCheck::STATUS_EXPIRED,
         ]);
 
-        $this->actingAs($this->user)
-            ->get(route('mship.waiting-lists.retention.token', ['token' => 'expired-token']))
-            ->assertStatus(302)
-            ->assertRedirect(route('mship.waiting-lists.retention.fail'));
-    }
-
-    #[Test]
-    public function it_redirects_to_fail_with_unprocessed_expired_token()
-    {
         WaitingListRetentionCheck::factory()->create([
-            'token' => 'expired-token',
+            'token' => 'unprocessed-expired-token',
             'expires_at' => now()->subDays(1),
             'response_at' => null,
             'status' => WaitingListRetentionCheck::STATUS_PENDING,
         ]);
 
-        $this->actingAs($this->user)
-            ->get(route('mship.waiting-lists.retention.token', ['token' => 'expired-token']))
-            ->assertStatus(302)
-            ->assertRedirect(route('mship.waiting-lists.retention.fail'));
+        foreach ([[], ['token' => 'invalid'], ['token' => 'processed-expired-token'], ['token' => 'unprocessed-expired-token']] as $parameters) {
+            $this->actingAs($this->user)
+                ->get(route('mship.waiting-lists.retention.token', $parameters))
+                ->assertStatus(302)
+                ->assertRedirect(route('mship.waiting-lists.retention.fail'));
+        }
     }
 
     #[Test]

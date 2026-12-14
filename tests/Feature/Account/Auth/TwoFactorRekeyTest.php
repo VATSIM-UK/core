@@ -17,8 +17,7 @@ class TwoFactorRekeyTest extends TestCase
     {
         parent::setUp();
 
-        $this->account = Account::factory()->create([
-        ]);
+        $this->account = Account::factory()->create();
     }
 
     #[Test]
@@ -29,7 +28,7 @@ class TwoFactorRekeyTest extends TestCase
     }
 
     #[Test]
-    public function rekey_replaces_the_secret_and_clears_confirmation(): void
+    public function rekey_replaces_the_secret_then_confirming_the_new_device_re_enables_two_factor(): void
     {
         $this->enableTwoFactorFor($this->account);
 
@@ -46,17 +45,8 @@ class TwoFactorRekeyTest extends TestCase
         $this->assertNotEquals($originalCodes, $fresh->two_factor_recovery_codes);
         $this->assertNull($fresh->two_factor_confirmed_at);
         $this->assertFalse($fresh->hasEnabledTwoFactorAuthentication());
-    }
 
-    #[Test]
-    public function rekey_then_confirming_the_new_device_re_enables_two_factor(): void
-    {
-        $this->enableTwoFactorFor($this->account);
-
-        $this->actingAs($this->account)
-            ->post(route('two-factor.rekey'));
-
-        $newSecret = Fortify::currentEncrypter()->decrypt($this->account->fresh()->two_factor_secret);
+        $newSecret = Fortify::currentEncrypter()->decrypt($fresh->two_factor_secret);
         $code = app(Google2FA::class)->getCurrentOtp($newSecret);
 
         $this->actingAs($this->account)
@@ -64,18 +54,6 @@ class TwoFactorRekeyTest extends TestCase
             ->assertRedirect(route('two-factor.backup-codes'));
 
         $this->assertTrue($this->account->fresh()->hasEnabledTwoFactorAuthentication());
-    }
-
-    #[Test]
-    public function manage_page_offers_replace_authenticator(): void
-    {
-        $this->enableTwoFactorFor($this->account);
-
-        $this->actingAs($this->account)
-            ->get(route('two-factor.setup'))
-            ->assertOk()
-            ->assertSee('Replace Authenticator App', false)
-            ->assertSee(route('two-factor.rekey'), false);
     }
 
     #[Test]

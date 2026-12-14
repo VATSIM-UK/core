@@ -17,7 +17,7 @@ use Tests\TestCase;
 class TrainingPlaceStudentRoleTest extends TestCase
 {
     #[Test]
-    public function it_assigns_the_student_role_when_a_training_place_is_created_and_removes_it_when_deleted(): void
+    public function it_assigns_removes_and_restores_the_student_role_with_the_training_place(): void
     {
         $student = $this->student();
         $position = $this->trainingPosition('OBS to S1 Training');
@@ -29,6 +29,10 @@ class TrainingPlaceStudentRoleTest extends TestCase
         $place->delete();
 
         $this->assertFalse($student->fresh()->hasRole('OBS Students'));
+
+        $place->restore();
+
+        $this->assertTrue($student->fresh()->hasRole('OBS Students'));
     }
 
     #[Test]
@@ -80,20 +84,6 @@ class TrainingPlaceStudentRoleTest extends TestCase
         $student = $student->fresh();
         $this->assertFalse($student->hasRole('OBS Students'));
         $this->assertTrue($student->hasRole('ATC Students (TWR)'));
-    }
-
-    #[Test]
-    public function it_restores_the_student_role_when_the_training_place_is_restored(): void
-    {
-        $student = $this->student();
-        $place = $this->place($student, $this->trainingPosition('S3 Training'));
-
-        $place->delete();
-        $this->assertFalse($student->fresh()->hasRole('ATC Students (APP)'));
-
-        $place->restore();
-
-        $this->assertTrue($student->fresh()->hasRole('ATC Students (APP)'));
     }
 
     #[Test]

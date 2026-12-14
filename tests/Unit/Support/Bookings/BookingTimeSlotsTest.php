@@ -7,7 +7,7 @@ namespace Tests\Unit\Support\Bookings;
 use App\Support\Bookings\BookingTimeSlots;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
-use Tests\TestCase;
+use PHPUnit\Framework\TestCase;
 
 class BookingTimeSlotsTest extends TestCase
 {

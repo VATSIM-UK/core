@@ -12,8 +12,9 @@ class PositionGroupTest extends TestCase
 {
     use DatabaseTransactions;
 
-    public function test_detects_account_assigned_endorsement_for_group()
+    public function test_detects_unassigned_position_groups_for_account(): void
     {
+        // test detects account assigned endorsement for group
         $account = Account::factory()->create();
         $positionGroup = PositionGroup::factory()->create();
         Endorsement::factory()->create([
@@ -25,10 +26,8 @@ class PositionGroupTest extends TestCase
         $result = $positionGroup->unassignedFor($account);
 
         $this->assertFalse($result->contains($positionGroup));
-    }
 
-    public function test_detects_account_not_assigned_endorsement_for_group()
-    {
+        // test detects account not assigned endorsement for group
         $account = Account::factory()->create();
         $positionGroup = PositionGroup::factory()->create();
         $otherPositionGroup = PositionGroup::factory()->create();
@@ -43,10 +42,8 @@ class PositionGroupTest extends TestCase
 
         $this->assertTrue($result->contains($positionGroup));
         $this->assertFalse($result->contains($otherPositionGroup));
-    }
 
-    public function test_detects_as_not_assigned_when_solo_endorsement_expired()
-    {
+        // test detects as not assigned when solo endorsement expired
         $account = Account::factory()->create();
         $positionGroup = PositionGroup::factory()->create();
         $otherPositionGroup = PositionGroup::factory()->create();
@@ -62,10 +59,8 @@ class PositionGroupTest extends TestCase
 
         $this->assertTrue($result->contains($positionGroup));
         $this->assertTrue($result->contains($otherPositionGroup));
-    }
 
-    public function test_detects_when_active_solo_endorsement_assigned()
-    {
+        // test detects when active solo endorsement assigned
         $account = Account::factory()->create();
         $positionGroup = PositionGroup::factory()->create();
         $otherPositionGroup = PositionGroup::factory()->create();

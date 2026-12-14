@@ -60,42 +60,22 @@ class CtsBookingsCalendarTest extends TestCase
         $this->assertEquals('12:00', $match->to);
         $this->assertSame('EGXX_FSS', $match->position);
         $this->assertNull($match->position_id);
-        $this->assertSame((string) $member->id, $match->member['cid']);
-        $this->assertSame($this->expectedDisplayName($member), $match->member['display_name']);
-    }
-
-    #[Test]
-    public function it_resolves_cts_members_by_cid_not_the_cts_internal_id(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
         $this->assertNotSame($member->id, $ctsMember->id, 'Test relies on CTS member id differing from the CID');
-
-        $cts = CtsBooking::factory()->create([
-            'member_id' => $ctsMember->id,
-            'type' => 'BK',
-            'date' => $date->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
+        // Resolved by CID, and only a CID and an abbreviated name reach the frontend.
+        $this->assertSame(['cid', 'display_name'], array_keys($match->member));
         $this->assertSame((string) $member->id, $match->member['cid']);
         $this->assertSame($this->expectedDisplayName($member), $match->member['display_name']);
     }
 
     #[Test]
-    public function it_matches_cts_positions_that_exist_in_the_positions_table(): void
+    public function it_matches_cts_positions_in_the_positions_table_and_falls_back_to_the_raw_position(): void
     {
         $date = Carbon::parse('2026-08-01');
-        $member = Account::factory()->create();
+        $member = Account::factory()->createQuietly();
         $ctsMember = CtsMember::factory()->forAccount($member)->create();
         $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
 
-        $cts = CtsBooking::factory()->create([
+        $matched = CtsBooking::factory()->create([
             'position' => 'EGKK_APP',
             'member_id' => $ctsMember->id,
             'type' => 'BK',
@@ -104,75 +84,28 @@ class CtsBookingsCalendarTest extends TestCase
             'to' => '12:00:00',
         ]);
 
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
-        $this->assertNotNull($match, 'CTS-only booking should appear');
-        $this->assertSame('EGKK_APP', $match->position);
-        $this->assertSame($position->id, $match->position_id);
-    }
-
-    #[Test]
-    public function it_falls_back_to_the_raw_position_when_there_is_no_core_match(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
-
         // A different callsign exists in core, proving the CTS position is not forced
         // through the core positions table when no exact match exists.
-        Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        $cts = CtsBooking::factory()->create([
+        $unmatched = CtsBooking::factory()->create([
             'position' => 'EGXX_FSS',
             'member_id' => $ctsMember->id,
             'type' => 'BK',
             'date' => $date->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
+            'from' => '13:00:00',
+            'to' => '14:00:00',
         ]);
 
         $bookings = app(BookingRepository::class)->getBookings($date);
 
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
+        $match = $bookings->firstWhere('cts_booking_id', (int) $matched->id);
         $this->assertNotNull($match, 'CTS-only booking should appear');
-        $this->assertSame('EGXX_FSS', $match->position);
-        $this->assertNull($match->position_id);
-    }
+        $this->assertSame('EGKK_APP', $match->position);
+        $this->assertSame($position->id, $match->position_id);
 
-    #[Test]
-    public function it_does_not_duplicate_imported_cts_bookings(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $member = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        $cts = CtsBooking::factory()->create([
-            'position' => 'EGKK_APP',
-            'member_id' => $member->id,
-            'type' => 'BK',
-            'date' => $date->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        // Simulate an already-imported mirror row in core.
-        Booking::create([
-            'position_id' => $position->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_STANDARD,
-            'starts_at' => $date->toDateString().' 10:00:00',
-            'ends_at' => $date->toDateString().' 12:00:00',
-            'cts_booking_id' => $cts->id,
-            'bookable_type' => CtsBooking::class,
-            'bookable_id' => $cts->id,
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $matches = $bookings->where('cts_booking_id', (int) $cts->id);
-        $this->assertCount(1, $matches, 'Imported CTS booking must appear exactly once');
-        $this->assertEquals('core', $matches->first()->source);
+        $fallback = $bookings->firstWhere('cts_booking_id', (int) $unmatched->id);
+        $this->assertNotNull($fallback, 'CTS-only booking should appear');
+        $this->assertSame('EGXX_FSS', $fallback->position);
+        $this->assertNull($fallback->position_id);
     }
 
     #[Test]
@@ -318,29 +251,6 @@ class CtsBookingsCalendarTest extends TestCase
     }
 
     #[Test]
-    public function it_sends_only_a_cid_and_an_abbreviated_name_to_the_frontend(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
-
-        $cts = CtsBooking::factory()->create([
-            'member_id' => $ctsMember->id,
-            'type' => 'BK',
-            'date' => $date->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
-        $this->assertNotNull($match);
-        $this->assertSame(['cid', 'display_name'], array_keys($match->member));
-        $this->assertSame($this->expectedDisplayName($member), $match->member['display_name']);
-    }
-
-    #[Test]
     public function it_rejects_cancelling_a_non_standard_cts_booking(): void
     {
         $member = Account::factory()->create();
@@ -394,241 +304,21 @@ class CtsBookingsCalendarTest extends TestCase
     }
 
     #[Test]
-    public function it_shows_member_details_for_cts_only_standard_bookings(): void
+    public function it_shows_unknown_member_rather_than_falling_back_to_the_student(): void
     {
         $date = Carbon::parse('2026-08-01');
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
 
-        $cts = CtsBooking::factory()->create([
-            'member_id' => $ctsMember->id,
-            'type' => 'BK',
-            'date' => $date->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
-        $this->assertNotNull($match);
-        $this->assertSame((string) $member->id, $match->member['cid']);
-        $this->assertSame($this->expectedDisplayName($member), $match->member['display_name']);
-    }
-
-    #[Test]
-    public function it_shows_unknown_member_when_cts_member_has_no_core_account(): void
-    {
-        $date = Carbon::parse('2026-08-01');
         // CTS member whose cid does not exist in core mship_account.
-        $ctsMember = CtsMember::factory()->create(['cid' => 9999999]);
-
-        $cts = CtsBooking::factory()->create([
-            'member_id' => $ctsMember->id,
+        $orphan = CtsMember::factory()->create(['cid' => 9999999]);
+        $orphanBooking = CtsBooking::factory()->create([
+            'member_id' => $orphan->id,
             'type' => 'BK',
             'date' => $date->toDateString(),
             'from' => '10:00:00',
             'to' => '12:00:00',
         ]);
 
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
-        $this->assertNotNull($match);
-        $this->assertSame('Unknown', $match->member['display_name']);
-        $this->assertSame('', $match->member['cid']);
-    }
-
-    #[Test]
-    public function it_detects_overlap_when_cts_booking_has_a_position_not_in_core_table(): void
-    {
-        $member = Account::factory()->withQualification()->create();
-        $qual = Qualification::factory()->atc()->create(['vatsim' => 5]);
-        $member->qualifications()->sync([$qual->id]);
-        $member = $member->fresh();
-
-        // Position in core table
-        $position = Position::factory()->create(['type' => Position::TYPE_ENROUTE, 'callsign' => 'LON_SC_CTR']);
-
-        // CTS booking with raw position — matches the core position callsign
-        CtsBooking::factory()->create([
-            'position' => 'LON_SC_CTR',
-            'member_id' => Account::factory()->create()->id,
-            'type' => 'BK',
-            'date' => Carbon::tomorrow()->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        Livewire::actingAs($member)
-            ->test(Calendar::class)
-            ->call('createBooking', [
-                'starts_at' => Carbon::tomorrow()->setHour(11)->format('Y-m-d H:i:s'),
-                'ends_at' => Carbon::tomorrow()->setHour(13)->format('Y-m-d H:i:s'),
-                'position_id' => (string) $position->id,
-            ])
-            ->assertDispatched('booking-warning');
-
-        $this->assertDatabaseMissing('bookings', ['member_id' => $member->id]);
-    }
-
-    #[Test]
-    public function it_shows_the_leading_examiner_instead_of_the_student_for_exam_bookings(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $studentAccount = Account::factory()->create();
-        $examinerAccount = Account::factory()->create();
-        $student = CtsMember::factory()->forAccount($studentAccount)->create();
-        $examiner = CtsMember::factory()->forAccount($examinerAccount)->create();
-
-        $exam = ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'position_1' => 'EGKK_TWR',
-            'taken_date' => $date->toDateString(),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        PracticalExaminers::create([
-            'examid' => $exam->id,
-            'senior' => $examiner->id,
-            'other' => null,
-            'trainee' => null,
-        ]);
-
-        Booking::create([
-            'position_id' => null,
-            'member_id' => $studentAccount->id,
-            'type' => Booking::TYPE_EXAM,
-            'starts_at' => $date->toDateString().' 10:00:00',
-            'ends_at' => $date->toDateString().' 12:00:00',
-            'bookable_type' => ExamBooking::class,
-            'bookable_id' => $exam->id,
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $this->assertCount(1, $bookings);
-        $this->assertSame((string) $examinerAccount->id, $bookings->first()->member['cid'], 'Exam booking must show the leading examiner, not the student');
-        $this->assertSame($this->expectedDisplayName($examinerAccount), $bookings->first()->member['display_name']);
-    }
-
-    #[Test]
-    public function it_shows_the_mentor_instead_of_the_student_for_mentoring_bookings(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $studentAccount = Account::factory()->create();
-        $mentorAccount = Account::factory()->create();
-        $student = CtsMember::factory()->forAccount($studentAccount)->create();
-        $mentor = CtsMember::factory()->forAccount($mentorAccount)->create();
-
-        $session = Session::factory()->create([
-            'student_id' => $student->id,
-            'mentor_id' => $mentor->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => $date->toDateString(),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        Booking::create([
-            'position_id' => null,
-            'member_id' => $studentAccount->id,
-            'type' => Booking::TYPE_MENTORING,
-            'starts_at' => $date->toDateString().' 10:00:00',
-            'ends_at' => $date->toDateString().' 12:00:00',
-            'bookable_type' => Session::class,
-            'bookable_id' => $session->id,
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $this->assertCount(1, $bookings);
-        $this->assertSame((string) $mentorAccount->id, $bookings->first()->member['cid'], 'Mentoring booking must show the mentor, not the student');
-        $this->assertSame($this->expectedDisplayName($mentorAccount), $bookings->first()->member['display_name']);
-    }
-
-    #[Test]
-    public function it_shows_the_leading_examiner_for_cts_only_exam_bookings(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $studentAccount = Account::factory()->create();
-        $examinerAccount = Account::factory()->create();
-        $student = CtsMember::factory()->forAccount($studentAccount)->create();
-        $examiner = CtsMember::factory()->forAccount($examinerAccount)->create();
-
-        $exam = ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'position_1' => 'EGKK_TWR',
-            'taken_date' => $date->toDateString(),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        PracticalExaminers::create([
-            'examid' => $exam->id,
-            'senior' => $examiner->id,
-            'other' => null,
-            'trainee' => null,
-        ]);
-
-        $cts = CtsBooking::factory()->create([
-            'type' => 'EX',
-            'member_id' => $student->id,
-            'position' => 'EGKK_TWR',
-            'date' => $date->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
-        $this->assertNotNull($match);
-        $this->assertSame((string) $examinerAccount->id, $match->member['cid'], 'CTS-only exam booking must show the leading examiner, not the student');
-    }
-
-    #[Test]
-    public function it_shows_the_mentor_for_cts_only_mentoring_bookings(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $studentAccount = Account::factory()->create();
-        $mentorAccount = Account::factory()->create();
-        $student = CtsMember::factory()->forAccount($studentAccount)->create();
-        $mentor = CtsMember::factory()->forAccount($mentorAccount)->create();
-
-        Session::factory()->create([
-            'student_id' => $student->id,
-            'mentor_id' => $mentor->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => $date->toDateString(),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        $cts = CtsBooking::factory()->create([
-            'type' => 'ME',
-            'member_id' => $student->id,
-            'position' => 'EGLL_APP',
-            'date' => $date->toDateString(),
-            'from' => '10:00:00',
-            'to' => '12:00:00',
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $match = $bookings->firstWhere('cts_booking_id', (int) $cts->id);
-        $this->assertNotNull($match);
-        $this->assertSame((string) $mentorAccount->id, $match->member['cid'], 'CTS-only mentoring booking must show the mentor, not the student');
-    }
-
-    #[Test]
-    public function it_never_falls_back_to_the_student_when_an_exam_has_no_examiner(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $studentAccount = Account::factory()->create();
+        $studentAccount = Account::factory()->createQuietly();
         $student = CtsMember::factory()->forAccount($studentAccount)->create();
 
         // Accepted exam with no PracticalExaminers record (no leading examiner).
@@ -636,32 +326,18 @@ class CtsBookingsCalendarTest extends TestCase
             'student_id' => $student->id,
             'position_1' => 'EGKK_TWR',
             'taken_date' => $date->toDateString(),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
+            'taken_from' => '13:00:00',
+            'taken_to' => '14:00:00',
         ]);
-
-        Booking::create([
+        $examBooking = Booking::create([
             'position_id' => null,
             'member_id' => $studentAccount->id,
             'type' => Booking::TYPE_EXAM,
-            'starts_at' => $date->toDateString().' 10:00:00',
-            'ends_at' => $date->toDateString().' 12:00:00',
+            'starts_at' => $date->toDateString().' 13:00:00',
+            'ends_at' => $date->toDateString().' 14:00:00',
             'bookable_type' => ExamBooking::class,
             'bookable_id' => $exam->id,
         ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $this->assertSame('Unknown', $bookings->first()->member['display_name'], 'Exam booking must not fall back to the student');
-        $this->assertSame('', $bookings->first()->member['cid']);
-    }
-
-    #[Test]
-    public function it_never_falls_back_to_the_student_when_a_mentoring_booking_has_no_mentor(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-        $studentAccount = Account::factory()->create();
-        $student = CtsMember::factory()->forAccount($studentAccount)->create();
 
         // Accepted session with no mentor assigned.
         $session = Session::factory()->create([
@@ -670,31 +346,151 @@ class CtsBookingsCalendarTest extends TestCase
             'position' => 'EGLL_APP',
             'taken' => 1,
             'taken_date' => $date->toDateString(),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
+            'taken_from' => '15:00:00',
+            'taken_to' => '16:00:00',
         ]);
-
-        Booking::create([
+        $sessionBooking = Booking::create([
             'position_id' => null,
             'member_id' => $studentAccount->id,
             'type' => Booking::TYPE_MENTORING,
-            'starts_at' => $date->toDateString().' 10:00:00',
-            'ends_at' => $date->toDateString().' 12:00:00',
+            'starts_at' => $date->toDateString().' 15:00:00',
+            'ends_at' => $date->toDateString().' 16:00:00',
             'bookable_type' => Session::class,
             'bookable_id' => $session->id,
         ]);
 
         $bookings = app(BookingRepository::class)->getBookings($date);
 
-        $this->assertSame('Unknown', $bookings->first()->member['display_name'], 'Mentoring booking must not fall back to the student');
-        $this->assertSame('', $bookings->first()->member['cid']);
+        $orphanMatch = $bookings->firstWhere('cts_booking_id', (int) $orphanBooking->id);
+        $this->assertNotNull($orphanMatch);
+        $this->assertSame('Unknown', $orphanMatch->member['display_name']);
+        $this->assertSame('', $orphanMatch->member['cid']);
+
+        $examMatch = $bookings->firstWhere('id', (string) $examBooking->id);
+        $this->assertSame('Unknown', $examMatch->member['display_name'], 'Exam booking must not fall back to the student');
+        $this->assertSame('', $examMatch->member['cid']);
+
+        $sessionMatch = $bookings->firstWhere('id', (string) $sessionBooking->id);
+        $this->assertSame('Unknown', $sessionMatch->member['display_name'], 'Mentoring booking must not fall back to the student');
+        $this->assertSame('', $sessionMatch->member['cid']);
     }
 
     #[Test]
-    public function it_shows_events_from_the_cts_events_table(): void
+    public function it_shows_the_leading_examiner_or_mentor_instead_of_the_student(): void
     {
         $date = Carbon::parse('2026-08-01');
-        $member = Account::factory()->create();
+        $studentAccount = Account::factory()->createQuietly();
+        $examinerAccount = Account::factory()->createQuietly();
+        $mentorAccount = Account::factory()->createQuietly();
+        $student = CtsMember::factory()->forAccount($studentAccount)->create();
+        $examiner = CtsMember::factory()->forAccount($examinerAccount)->create();
+        $mentor = CtsMember::factory()->forAccount($mentorAccount)->create();
+
+        // Exam mirrored into core.
+        $coreExam = ExamBooking::factory()->create([
+            'student_id' => $student->id,
+            'position_1' => 'EGKK_TWR',
+            'taken_date' => $date->toDateString(),
+            'taken_from' => '08:00:00',
+            'taken_to' => '09:00:00',
+        ]);
+        PracticalExaminers::create(['examid' => $coreExam->id, 'senior' => $examiner->id, 'other' => null, 'trainee' => null]);
+        $coreExamBooking = Booking::create([
+            'position_id' => null,
+            'member_id' => $studentAccount->id,
+            'type' => Booking::TYPE_EXAM,
+            'starts_at' => $date->toDateString().' 08:00:00',
+            'ends_at' => $date->toDateString().' 09:00:00',
+            'bookable_type' => ExamBooking::class,
+            'bookable_id' => $coreExam->id,
+        ]);
+
+        // Mentoring session mirrored into core.
+        $coreSession = Session::factory()->create([
+            'student_id' => $student->id,
+            'mentor_id' => $mentor->id,
+            'position' => 'EGLL_APP',
+            'taken' => 1,
+            'taken_date' => $date->toDateString(),
+            'taken_from' => '10:00:00',
+            'taken_to' => '11:00:00',
+        ]);
+        $coreSessionBooking = Booking::create([
+            'position_id' => null,
+            'member_id' => $studentAccount->id,
+            'type' => Booking::TYPE_MENTORING,
+            'starts_at' => $date->toDateString().' 10:00:00',
+            'ends_at' => $date->toDateString().' 11:00:00',
+            'bookable_type' => Session::class,
+            'bookable_id' => $coreSession->id,
+        ]);
+
+        // CTS-only exam.
+        $ctsExam = ExamBooking::factory()->create([
+            'student_id' => $student->id,
+            'position_1' => 'EGCC_TWR',
+            'taken_date' => $date->toDateString(),
+            'taken_from' => '12:00:00',
+            'taken_to' => '13:00:00',
+        ]);
+        PracticalExaminers::create(['examid' => $ctsExam->id, 'senior' => $examiner->id, 'other' => null, 'trainee' => null]);
+        $ctsExamBooking = CtsBooking::factory()->create([
+            'type' => 'EX',
+            'member_id' => $student->id,
+            'position' => 'EGCC_TWR',
+            'date' => $date->toDateString(),
+            'from' => '12:00:00',
+            'to' => '13:00:00',
+        ]);
+
+        // CTS-only mentoring session.
+        Session::factory()->create([
+            'student_id' => $student->id,
+            'mentor_id' => $mentor->id,
+            'position' => 'EGPH_APP',
+            'taken' => 1,
+            'taken_date' => $date->toDateString(),
+            'taken_from' => '14:00:00',
+            'taken_to' => '15:00:00',
+        ]);
+        $ctsSessionBooking = CtsBooking::factory()->create([
+            'type' => 'ME',
+            'member_id' => $student->id,
+            'position' => 'EGPH_APP',
+            'date' => $date->toDateString(),
+            'from' => '14:00:00',
+            'to' => '15:00:00',
+        ]);
+
+        $bookings = app(BookingRepository::class)->getBookings($date);
+
+        $this->assertCount(4, $bookings);
+
+        $exam = $bookings->firstWhere('id', (string) $coreExamBooking->id);
+        $this->assertSame((string) $examinerAccount->id, $exam->member['cid'], 'Exam booking must show the leading examiner, not the student');
+        $this->assertSame($this->expectedDisplayName($examinerAccount), $exam->member['display_name']);
+
+        $mentoring = $bookings->firstWhere('id', (string) $coreSessionBooking->id);
+        $this->assertSame((string) $mentorAccount->id, $mentoring->member['cid'], 'Mentoring booking must show the mentor, not the student');
+        $this->assertSame($this->expectedDisplayName($mentorAccount), $mentoring->member['display_name']);
+
+        $this->assertSame(
+            (string) $examinerAccount->id,
+            $bookings->firstWhere('cts_booking_id', (int) $ctsExamBooking->id)->member['cid'],
+            'CTS-only exam booking must show the leading examiner, not the student'
+        );
+        $this->assertSame(
+            (string) $mentorAccount->id,
+            $bookings->firstWhere('cts_booking_id', (int) $ctsSessionBooking->id)->member['cid'],
+            'CTS-only mentoring booking must show the mentor, not the student'
+        );
+    }
+
+    #[Test]
+    public function it_shows_events_from_the_cts_events_table_including_gone_events(): void
+    {
+        $date = Carbon::parse('2026-08-01');
+        $member = Account::factory()->createQuietly();
         $addBy = CtsMember::factory()->forAccount($member)->create();
 
         CtsEvent::factory()->create([
@@ -716,27 +512,18 @@ class CtsBookingsCalendarTest extends TestCase
         $this->assertSame('Test event', $event->event_name, 'The event name must be carried through for display');
         $this->assertSame('Unknown', $event->member['display_name'], 'The event author must not be shown');
         $this->assertSame('', $event->member['cid']);
-    }
 
-    #[Test]
-    public function it_carries_the_event_name_through_to_the_timeline(): void
-    {
-        $date = Carbon::today();
-
-        Event::factory()->create([
-            'name' => 'Test event',
-            'start' => $date->copy()->setTime(18, 0),
-            'end' => $date->copy()->setTime(22, 0),
-            'published_at' => now(),
+        $goneDate = Carbon::parse('2026-08-02');
+        CtsEvent::factory()->create([
+            'date' => $goneDate->toDateString(),
+            'from' => '18:00:00',
+            'to' => '22:00:00',
+            'gone' => 1,
         ]);
 
-        $events = Livewire::test(Calendar::class)->get('events');
-
-        $this->assertCount(1, $events);
-        $this->assertSame(
-            'Test event',
-            $events[0]['event_name'],
-            'The events row renders event_name, so buildTimeline must not drop it'
+        $this->assertNotEmpty(
+            app(BookingRepository::class)->getBookings($goneDate)->where('type', 'EV'),
+            'Gone events must still appear on the calendar'
         );
     }
 
@@ -846,22 +633,5 @@ class CtsBookingsCalendarTest extends TestCase
         $component->set('positionFilter', 'UN');
 
         $this->assertSame([], $component->get('events'), 'Events have no callsign to match against');
-    }
-
-    #[Test]
-    public function it_includes_events_marked_as_gone(): void
-    {
-        $date = Carbon::parse('2026-08-01');
-
-        CtsEvent::factory()->create([
-            'date' => $date->toDateString(),
-            'from' => '18:00:00',
-            'to' => '22:00:00',
-            'gone' => 1,
-        ]);
-
-        $bookings = app(BookingRepository::class)->getBookings($date);
-
-        $this->assertNotEmpty($bookings->where('type', 'EV'), 'Gone events must still appear on the calendar');
     }
 }

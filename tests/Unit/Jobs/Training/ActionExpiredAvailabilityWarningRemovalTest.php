@@ -55,7 +55,7 @@ class ActionExpiredAvailabilityWarningRemovalTest extends TestCase
     }
 
     #[Test]
-    public function it_removes_training_place_and_marks_warning_expired_when_no_subsequent_passed_check(): void
+    public function it_removes_training_place_marks_warning_expired_and_notifies_when_no_subsequent_passed_check(): void
     {
         $scenario = $this->createExpiredWarningScenario();
 
@@ -66,15 +66,6 @@ class ActionExpiredAvailabilityWarningRemovalTest extends TestCase
         $scenario['warning']->refresh();
         $this->assertEquals('expired', $scenario['warning']->status);
         $this->assertNotNull($scenario['warning']->removal_actioned_at);
-    }
-
-    #[Test]
-    public function it_sends_notification_to_account_when_removing_training_place(): void
-    {
-        $scenario = $this->createExpiredWarningScenario();
-
-        $job = new ActionExpiredAvailabilityWarningRemoval($scenario['warning']);
-        $job->handle();
 
         Notification::assertSentTo(
             $scenario['account'],
