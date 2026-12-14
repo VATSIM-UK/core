@@ -57,53 +57,21 @@ class CheckForPendingMentoringReportsCommandTest extends TestCase
     }
 
     #[Test]
-    public function it_sends_notification_for_pending_reports_older_than_72_hours(): void
+    public function it_does_not_send_notification_for_sessions_that_do_not_need_a_report(): void
     {
-        $this->createSession();
-
-        $this->artisan('training:check-for-pending-mentoring-reports')->assertExitCode(0);
-        Notification::assertSentTo($this->mentorAccount, MentoringReportOutstandingNotification::class);
-    }
-
-    #[Test]
-    public function it_does_not_send_notification_for_filed_reports(): void
-    {
+        // Filed report
         $this->createSession(['filed' => now()]);
 
-        $this->artisan('training:check-for-pending-mentoring-reports')->assertExitCode(0);
-        Notification::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_does_not_send_notification_for_cancelled_sessions(): void
-    {
+        // Cancelled session
         $this->createSession(['cancelled_datetime' => now()]);
 
-        $this->artisan('training:check-for-pending-mentoring-reports')->assertExitCode(0);
-        Notification::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_does_not_send_notification_for_no_show_sessions(): void
-    {
+        // No-show session
         $this->createSession(['noShow' => 1]);
 
-        $this->artisan('training:check-for-pending-mentoring-reports')->assertExitCode(0);
-        Notification::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_does_not_send_notification_for_sessions_within_72_hours(): void
-    {
+        // Session within 72 hours
         $this->createSession(['taken_date' => now()->subHours(48)]);
 
-        $this->artisan('training:check-for-pending-mentoring-reports')->assertExitCode(0);
-        Notification::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_does_not_send_notification_when_taken_date_alone_is_over_72_hours_but_taken_from_is_not(): void
-    {
+        // taken_date alone is over 72 hours but combined with taken_from it is not
         $this->createSessionTakenAt(now()->subHours(71));
 
         $this->artisan('training:check-for-pending-mentoring-reports')->assertExitCode(0);

@@ -5,16 +5,12 @@ namespace Tests\Feature\Account;
 use App\Events\Mship\AccountAltered;
 use App\Models\Mship\Account\Email;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class EmailAssignmentTest extends TestCase
 {
-    use DatabaseTransactions;
-
     private $userOther;
 
     private $emailOther;
@@ -23,10 +19,7 @@ class EmailAssignmentTest extends TestCase
     {
         parent::setUp();
 
-        // Fake notifications
-        Notification::fake();
-
-        $this->userOther = \App\Models\Mship\Account::factory()->create();
+        $this->userOther = \App\Models\Mship\Account::factory()->createQuietly();
 
         $this->emailOther = 'email@otheruser.co.uk';
     }
@@ -40,36 +33,24 @@ class EmailAssignmentTest extends TestCase
     }
 
     #[Test]
-    public function test_redirect_on_invalid_email()
+    public function test_invalid_or_mismatched_email_is_rejected_on_post()
     {
-        $data = [
-            'new_email' => 'not_an_email.com',
-            'new_email2' => 'not_an_email.com',
-        ];
-
         $this->actingAs($this->user)
-            ->post(route('mship.manage.email.add.post'), $data)
+            ->post(route('mship.manage.email.add.post'), [
+                'new_email' => 'not_an_email.com',
+                'new_email2' => 'not_an_email.com',
+            ])
             ->assertRedirect(route('mship.manage.email.add'))
             ->assertSessionHas('error', 'You have entered an invalid email address.');
-    }
-
-    #[Test]
-    public function test_redirect_on_non_matching_email()
-    {
-        $data = [
-            'new_email' => 'matching.email@example.com',
-            'new_email2' => 'not.matching.email@example.com',
-        ];
 
         $this->actingAs($this->user)
-            ->post(route('mship.manage.email.add.post'), $data)
+            ->post(route('mship.manage.email.add.post'), [
+                'new_email' => 'matching.email@example.com',
+                'new_email2' => 'not.matching.email@example.com',
+            ])
             ->assertRedirect(route('mship.manage.email.add'))
             ->assertSessionHas('error', 'Emails entered are different.  You need to enter the same email, twice.');
-    }
 
-    #[Test]
-    public function test_quoted_local_part_email_is_rejected_on_post()
-    {
         $payload = '"<svg/onload=alert(1)>"@attacker.tld';
 
         $this->actingAs($this->user)
@@ -186,12 +167,6 @@ class EmailAssignmentTest extends TestCase
 
         $this->actingAs($this->user)->get(route('mship.manage.email.delete', $emailInstance))
             ->assertRedirect(route('mship.manage.dashboard'));
-    }
-
-    #[Test]
-    public function test_user_cannot_delete_other_users_email_on_post()
-    {
-        $emailInstance = $this->userOther->secondaryEmails()->create(['email' => $this->emailOther]);
 
         $this->actingAs($this->user)->post(route('mship.manage.email.delete.post', $emailInstance))
             ->assertRedirect(route('mship.manage.dashboard'));
@@ -201,6 +176,8 @@ class EmailAssignmentTest extends TestCase
     public function test_existing_authenticated_user_can_verify_email_via_get()
     {
         $email = $this->user->secondaryEmails()->create(['email' => 'verify.own@example.com']);
+
+        $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{40}$/', $email->tokens->first()->code);
 
         $this->actingAs($this->user)
             ->get(route('mship.manage.email.verify', $email->tokens->first()))
@@ -222,14 +199,6 @@ class EmailAssignmentTest extends TestCase
 
         $this->assertFalse($email->fresh()->is_verified);
         $this->assertNull($token->fresh()->used_at);
-    }
-
-    #[Test]
-    public function test_email_verification_token_is_random()
-    {
-        $email = $this->user->secondaryEmails()->create(['email' => 'random.token@example.com']);
-
-        $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{40}$/', $email->tokens->first()->code);
     }
 
     #[Test]

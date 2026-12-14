@@ -6,11 +6,14 @@ use App\Models\Mship\Account;
 use App\Repositories\Cts\ExamResultRepository;
 use App\Services\Training\ExamHistoryService;
 use Mockery;
-use Tests\TestCase;
+use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use PHPUnit\Framework\TestCase;
 
 class ExamHistoryServiceTest extends TestCase
 {
-    public function test_get_types_to_show_returns_only_levels_user_can_conduct(): void
+    use MockeryPHPUnitIntegration;
+
+    public function test_types_to_show_and_result_badge_colors(): void
     {
         $repository = Mockery::mock(ExamResultRepository::class);
         $service = new ExamHistoryService($repository);
@@ -25,12 +28,6 @@ class ExamHistoryServiceTest extends TestCase
         $user->shouldReceive('can')->with('training.exams.conduct.p3')->andReturn(false);
 
         $this->assertSame(['obs', 'app'], $service->getTypesToShow($user)->all());
-    }
-
-    public function test_get_result_badge_color_maps_known_exam_results(): void
-    {
-        $repository = Mockery::mock(ExamResultRepository::class);
-        $service = new ExamHistoryService($repository);
 
         $this->assertSame('success', $service->getResultBadgeColor('Passed'));
         $this->assertSame('danger', $service->getResultBadgeColor('Failed'));

@@ -80,6 +80,12 @@ class AvailabilityLogServiceTest extends TestCase
     public function record_removed_supersedes_the_current_version_without_a_successor(): void
     {
         $places = $this->service->activeTrainingPlacesForAccount($this->account->id);
+
+        // Without a matching current version it is a no-op
+        $this->service->recordRemoved($places, Carbon::parse('2026-05-15 18:00:00'), Carbon::parse('2026-05-15 21:00:00'));
+
+        $this->assertSame(0, AvailabilityLogEntry::where('training_place_id', $this->place->id)->count());
+
         $current = AvailabilityLogEntry::factory()->create([
             'training_place_id' => $this->place->id,
             'event' => 'added',
@@ -130,6 +136,20 @@ class AvailabilityLogServiceTest extends TestCase
             $merged->created_at->format('Y-m-d H:i:s'),
             'Successor created_at must equal predecessor superseded_at (shared timestamp).',
         );
+
+        // Without a matching current version it still inserts
+        AvailabilityLogEntry::where('training_place_id', $this->place->id)->delete();
+
+        $this->service->recordMerged(
+            $places,
+            Carbon::parse('2026-05-15 18:00:00'),
+            Carbon::parse('2026-05-15 20:00:00'),
+            Carbon::parse('2026-05-15 18:00:00'),
+            Carbon::parse('2026-05-15 21:00:00'),
+        );
+
+        $this->assertSame(1, AvailabilityLogEntry::where('training_place_id', $this->place->id)->count());
+        $this->assertSame('merged', AvailabilityLogEntry::where('training_place_id', $this->place->id)->sole()->event->value);
     }
 
     #[Test]
@@ -160,33 +180,6 @@ class AvailabilityLogServiceTest extends TestCase
         $this->assertSame('2026-05-16 17:00:00', $edited->slot_from->format('Y-m-d H:i:s'));
         $this->assertSame('2026-05-16 20:00:00', $edited->slot_to->format('Y-m-d H:i:s'));
         $this->assertSame(2, AvailabilityLogEntry::where('training_place_id', $this->place->id)->count());
-    }
-
-    #[Test]
-    public function record_merged_without_a_matching_current_version_still_inserts(): void
-    {
-        $places = $this->service->activeTrainingPlacesForAccount($this->account->id);
-
-        $this->service->recordMerged(
-            $places,
-            Carbon::parse('2026-05-15 18:00:00'),
-            Carbon::parse('2026-05-15 20:00:00'),
-            Carbon::parse('2026-05-15 18:00:00'),
-            Carbon::parse('2026-05-15 21:00:00'),
-        );
-
-        $this->assertSame(1, AvailabilityLogEntry::where('training_place_id', $this->place->id)->count());
-        $this->assertSame('merged', AvailabilityLogEntry::where('training_place_id', $this->place->id)->sole()->event->value);
-    }
-
-    #[Test]
-    public function record_removed_without_a_matching_current_version_is_a_no_op(): void
-    {
-        $places = $this->service->activeTrainingPlacesForAccount($this->account->id);
-
-        $this->service->recordRemoved($places, Carbon::parse('2026-05-15 18:00:00'), Carbon::parse('2026-05-15 21:00:00'));
-
-        $this->assertSame(0, AvailabilityLogEntry::where('training_place_id', $this->place->id)->count());
     }
 
     #[Test]

@@ -5,7 +5,6 @@ namespace Tests\Feature\Training;
 use App\Models\Mship\Account;
 use App\Models\Mship\State;
 use App\Models\Training\WaitingList;
-use App\Notifications\Training\RemovedFromWaitingListInactiveAccount;
 use App\Notifications\Training\RemovedFromWaitingListNonHomeMember;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
@@ -24,47 +23,6 @@ class WaitingListInactivityIntegrationTest extends TestCase
         Notification::fake();
 
         $this->actingAs($this->privacc);
-    }
-
-    #[Test]
-    public function it_should_react_to_real_account_altered_event_for_inactivity()
-    {
-        $this->markTestSkipped('The event is not fired as it is currently disabled.');
-
-        $account = Account::factory()->create(['inactive' => false]);
-        $account->addState(State::findByCode('DIVISION'));
-
-        $waitingList = WaitingList::factory()->create();
-        $waitingList->addToWaitingList($account, $this->privacc);
-
-        $this->assertTrue($waitingList->accounts->contains($account));
-
-        // saving the inactive account will trigger the AccountAltered event.
-        $account->refresh();
-        $account->inactive = true;
-        $account->save();
-
-        $this->assertFalse($waitingList->refresh()->accounts->contains($account));
-        Notification::assertSentToTimes($account, RemovedFromWaitingListInactiveAccount::class, 1);
-    }
-
-    #[Test]
-    public function it_should_react_to_real_account_altered_event_for_inactivity_not_on_list()
-    {
-        $this->markTestSkipped('The event is not fired as it is currently disabled.');
-
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $waitingList = WaitingList::factory()->create();
-
-        $this->assertFalse($waitingList->accounts->contains($account));
-
-        $account->inactive = true;
-        $account->save();
-
-        $this->assertFalse($waitingList->fresh()->accounts->contains($account));
-        Notification::assertNothingSentTo($account, RemovedFromWaitingListInactiveAccount::class);
     }
 
     #[Test]

@@ -22,8 +22,9 @@ use Tests\TestCase;
 class CalendarEventFactoryTest extends TestCase
 {
     #[Test]
-    public function it_describes_a_mentoring_session_for_the_student(): void
+    public function it_describes_a_mentoring_session(): void
     {
+        // it describes a mentoring session for the student
         $event = CalendarEventFactory::forSession($this->makeSession(), CalendarViewer::Student, $this->names());
 
         $this->assertSame('EGLL_TWR - Mentoring session', $event->summary);
@@ -33,30 +34,21 @@ class CalendarEventFactoryTest extends TestCase
         );
         $this->assertSame('EGLL_TWR', $event->location);
         $this->assertSame(MyAvailability::getUrl(panel: 'training'), $event->url);
-    }
 
-    #[Test]
-    public function it_describes_a_mentoring_session_for_the_mentor(): void
-    {
+        // it describes a mentoring session for the mentor
         $event = CalendarEventFactory::forSession($this->makeSession(), CalendarViewer::Instructor, $this->names());
 
         $this->assertSame(
             "Position: EGLL_TWR\nStudent: Anna Brown (1234567)\nMentor: John Smith\n\nManage: ".Mentoring::getUrl(panel: 'training'),
             $event->description,
         );
-    }
 
-    #[Test]
-    public function it_adds_the_note_before_the_manage_link(): void
-    {
+        // it adds the note before the manage link
         $event = CalendarEventFactory::forSession($this->makeSession(), CalendarViewer::Student, $this->names(), 'Rescheduled from earlier.');
 
         $this->assertStringEndsWith("Mentor: John Smith\nRescheduled from earlier.\n\nManage: ".MyAvailability::getUrl(panel: 'training'), $event->description);
-    }
 
-    #[Test]
-    public function it_ends_an_overnight_session_on_the_next_day(): void
-    {
+        // it ends an overnight session on the next day
         $session = $this->makeSession()->forceFill(['taken_from' => '23:00:00', 'taken_to' => '01:00:00']);
 
         $event = CalendarEventFactory::forSession($session, CalendarViewer::Student, $this->names());
@@ -66,8 +58,9 @@ class CalendarEventFactoryTest extends TestCase
     }
 
     #[Test]
-    public function it_describes_an_exam_for_the_student(): void
+    public function it_describes_an_exam(): void
     {
+        // it describes an exam for the student
         $event = CalendarEventFactory::forExam($this->makeExam(), CalendarViewer::Student, $this->names());
 
         $this->assertSame('EGLL_TWR - Practical exam', $event->summary);
@@ -75,22 +68,16 @@ class CalendarEventFactoryTest extends TestCase
             "Position: EGLL_TWR\nExam: TWR\nExaminer: John Smith\n\nManage: ".MyExams::getUrl(panel: 'training'),
             $event->description,
         );
-    }
 
-    #[Test]
-    public function it_describes_an_exam_for_the_examiner(): void
-    {
+        // it describes an exam for the examiner
         $event = CalendarEventFactory::forExam($this->makeExam(), CalendarViewer::Instructor, $this->names());
 
         $this->assertSame(
             "Position: EGLL_TWR\nExam: TWR\nStudent: Anna Brown (1234567)\nExaminer: John Smith\n\nManage: ".Exams::getUrl(panel: 'training'),
             $event->description,
         );
-    }
 
-    #[Test]
-    public function it_leaves_out_an_examiner_that_is_not_assigned_yet(): void
-    {
+        // it leaves out an examiner that is not assigned yet
         $exam = $this->makeExam()->setRelation('examiners', null);
 
         $event = CalendarEventFactory::forExam($exam, CalendarViewer::Student, $this->names());

@@ -8,9 +8,14 @@ use App\Models\Training\WaitingList;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
+/**
+ * Covers a one-off migration: CI only runs the `migration` group when a change touches database/.
+ */
+#[Group('migration')]
 class TrainableWaitingListMigrationTest extends TestCase
 {
     use DatabaseTransactions;

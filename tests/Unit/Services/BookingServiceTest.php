@@ -40,32 +40,28 @@ class BookingServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_creates_a_booking(): void
+    public function it_rejects_overlapping_booking_on_the_same_position(): void
     {
         $position = Position::factory()->create();
 
-        $booking = $this->service->create([
+        $first = $this->service->create([
             'position_id' => $position->id,
             'type' => Booking::TYPE_STANDARD,
             'starts_at' => Carbon::tomorrow()->setHour(10),
             'ends_at' => Carbon::tomorrow()->setHour(12),
         ]);
 
-        $this->assertInstanceOf(Booking::class, $booking);
-        $this->assertDatabaseHas('bookings', ['id' => $booking->id]);
-    }
+        $this->assertInstanceOf(Booking::class, $first);
+        $this->assertDatabaseHas('bookings', ['id' => $first->id]);
 
-    #[Test]
-    public function it_rejects_overlapping_booking(): void
-    {
-        $position = Position::factory()->create();
-
-        $this->service->create([
+        $nonOverlapping = $this->service->create([
             'position_id' => $position->id,
             'type' => Booking::TYPE_STANDARD,
-            'starts_at' => Carbon::tomorrow()->setHour(10),
-            'ends_at' => Carbon::tomorrow()->setHour(12),
+            'starts_at' => Carbon::tomorrow()->setHour(13),
+            'ends_at' => Carbon::tomorrow()->setHour(15),
         ]);
+
+        $this->assertInstanceOf(Booking::class, $nonOverlapping);
 
         $this->expectException(\RuntimeException::class);
 
@@ -75,28 +71,6 @@ class BookingServiceTest extends TestCase
             'starts_at' => Carbon::tomorrow()->setHour(11),
             'ends_at' => Carbon::tomorrow()->setHour(13),
         ]);
-    }
-
-    #[Test]
-    public function it_allows_non_overlapping_booking(): void
-    {
-        $position = Position::factory()->create();
-
-        $this->service->create([
-            'position_id' => $position->id,
-            'type' => Booking::TYPE_STANDARD,
-            'starts_at' => Carbon::tomorrow()->setHour(10),
-            'ends_at' => Carbon::tomorrow()->setHour(12),
-        ]);
-
-        $booking = $this->service->create([
-            'position_id' => $position->id,
-            'type' => Booking::TYPE_STANDARD,
-            'starts_at' => Carbon::tomorrow()->setHour(13),
-            'ends_at' => Carbon::tomorrow()->setHour(15),
-        ]);
-
-        $this->assertInstanceOf(Booking::class, $booking);
     }
 
     #[Test]
@@ -230,6 +204,16 @@ class BookingServiceTest extends TestCase
             'ends_at' => Carbon::tomorrow()->setHour(12),
         ]);
 
+        $nonOverlapping = $this->service->create([
+            'position_id' => Position::factory()->create()->id,
+            'member_id' => $member->id,
+            'type' => Booking::TYPE_STANDARD,
+            'starts_at' => Carbon::tomorrow()->setHour(13),
+            'ends_at' => Carbon::tomorrow()->setHour(15),
+        ]);
+
+        $this->assertInstanceOf(Booking::class, $nonOverlapping);
+
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('already have a booking');
 
@@ -240,36 +224,6 @@ class BookingServiceTest extends TestCase
             'starts_at' => Carbon::tomorrow()->setHour(11),
             'ends_at' => Carbon::tomorrow()->setHour(13),
         ]);
-    }
-
-    #[Test]
-    public function it_allows_member_to_have_non_overlapping_bookings(): void
-    {
-        $member = Account::factory()->create();
-        $qual = Qualification::factory()->atc()->create(['vatsim' => 5]);
-        $member->qualifications()->sync([$qual->id]);
-        $member = $member->fresh();
-        $this->placeOnRoster($member);
-
-        $position = Position::factory()->create(['type' => Position::TYPE_ENROUTE]);
-
-        $this->service->create([
-            'position_id' => $position->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_STANDARD,
-            'starts_at' => Carbon::tomorrow()->setHour(10),
-            'ends_at' => Carbon::tomorrow()->setHour(12),
-        ]);
-
-        $booking = $this->service->create([
-            'position_id' => Position::factory()->create()->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_STANDARD,
-            'starts_at' => Carbon::tomorrow()->setHour(13),
-            'ends_at' => Carbon::tomorrow()->setHour(15),
-        ]);
-
-        $this->assertInstanceOf(Booking::class, $booking);
     }
 
     #[Test]
@@ -348,30 +302,6 @@ class BookingServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_enforce_policy_for_exam_bookings(): void
-    {
-        // Member must be qualified so the policy block runs; only the TYPE_STANDARD
-        // guard should exempt the exam booking from the advance-limit check.
-        $member = Account::factory()->withQualification()->create();
-        $qual = Qualification::factory()->atc()->create(['vatsim' => 5]);
-        $member->qualifications()->sync([$qual->id]);
-        $this->placeOnRoster($member);
-
-        $position = Position::factory()->create(['type' => Position::TYPE_DELIVERY]);
-
-        // A booking beyond 90 days but of type exam must not trip the advance-limit check.
-        $booking = $this->service->create([
-            'position_id' => $position->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_EXAM,
-            'starts_at' => Carbon::now()->addDays(91)->setHour(10),
-            'ends_at' => Carbon::now()->addDays(91)->setHour(12),
-        ]);
-
-        $this->assertInstanceOf(Booking::class, $booking);
-    }
-
-    #[Test]
     public function it_rejects_update_beyond_90_days_for_standard_booking(): void
     {
         $member = Account::factory()->withQualification()->create();
@@ -444,6 +374,8 @@ class BookingServiceTest extends TestCase
             'starts_at' => Carbon::now()->addDays(91)->setHour(10),
             'ends_at' => Carbon::now()->addDays(91)->setHour(12),
         ]);
+
+        $this->assertInstanceOf(Booking::class, $booking);
 
         $this->expectException(\RuntimeException::class);
 

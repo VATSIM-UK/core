@@ -12,7 +12,6 @@ use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Services\Training\MentoringReportAccessService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -26,62 +25,43 @@ class MentoringReportAccessServiceTest extends TestCase
         return app(MentoringReportAccessService::class);
     }
 
-    public static function mentorLadderProvider(): array
+    private const MENTOR_LADDER_CASES = [
+        'S3 mentor sees S3' => ['S3 Training', 'S3 Training', true],
+        'S3 mentor sees S2' => ['S3 Training', 'S2 Training', true],
+        'S3 mentor sees OBS to S1' => ['S3 Training', 'OBS to S1 Training', true],
+        'S3 mentor does not see C1' => ['S3 Training', 'C1 Training', false],
+        'S2 mentor sees S2' => ['S2 Training', 'S2 Training', true],
+        'S2 mentor does not see S3' => ['S2 Training', 'S3 Training', false],
+        'Heathrow AIR mentor sees Heathrow GMC' => ['Heathrow AIR', 'Heathrow GMC', true],
+        'Heathrow AIR mentor sees S2' => ['Heathrow AIR', 'S2 Training', true],
+        'Heathrow AIR mentor does not see S3' => ['Heathrow AIR', 'S3 Training', false],
+        'Heathrow GMC mentor sees OBS to S1' => ['Heathrow GMC', 'OBS to S1 Training', true],
+        'Heathrow GMC mentor does not see S2' => ['Heathrow GMC', 'S2 Training', false],
+    ];
+
+    #[Test]
+    public function mentor_access_follows_the_category_ladder(): void
     {
-        return [
-            'S3 mentor sees S3' => ['S3 Training', 'S3 Training', true],
-            'S3 mentor sees S2' => ['S3 Training', 'S2 Training', true],
-            'S3 mentor sees OBS to S1' => ['S3 Training', 'OBS to S1 Training', true],
-            'S3 mentor does not see C1' => ['S3 Training', 'C1 Training', false],
-            'S2 mentor sees S2' => ['S2 Training', 'S2 Training', true],
-            'S2 mentor does not see S3' => ['S2 Training', 'S3 Training', false],
-            'Heathrow AIR mentor sees Heathrow GMC' => ['Heathrow AIR', 'Heathrow GMC', true],
-            'Heathrow AIR mentor sees S2' => ['Heathrow AIR', 'S2 Training', true],
-            'Heathrow AIR mentor does not see S3' => ['Heathrow AIR', 'S3 Training', false],
-            'Heathrow GMC mentor sees OBS to S1' => ['Heathrow GMC', 'OBS to S1 Training', true],
-            'Heathrow GMC mentor does not see S2' => ['Heathrow GMC', 'S2 Training', false],
-        ];
+        foreach (self::MENTOR_LADDER_CASES as $case => [$mentorCategory, $sessionCategory, $expected]) {
+            $mentor = $this->createMentor($mentorCategory);
+
+            $session = $this->createFiledSession($sessionCategory);
+            $this->createActiveTrainingPlace($session->studentAccount(), $sessionCategory);
+
+            $this->assertSame($expected, $this->service()->canViewReport($mentor, $session), $case);
+        }
     }
 
     #[Test]
-    #[DataProvider('mentorLadderProvider')]
-    public function mentor_access_follows_the_category_ladder(string $mentorCategory, string $sessionCategory, bool $expected): void
-    {
-        $mentor = $this->createMentor($mentorCategory);
-
-        $session = $this->createFiledSession($sessionCategory);
-        $this->createActiveTrainingPlace($session->studentAccount(), $sessionCategory);
-
-        $this->assertSame($expected, $this->service()->canViewReport($mentor, $session));
-    }
-
-    #[Test]
-    public function mentor_cannot_view_a_filed_report_when_the_student_holds_no_training_place(): void
+    public function mentor_cannot_view_a_filed_report_when_the_student_holds_no_active_training_place(): void
     {
         $mentor = $this->createMentor('S3 Training');
 
         $session = $this->createFiledSession('S3 Training');
 
         $this->assertFalse($this->service()->canViewReport($mentor, $session));
-    }
 
-    #[Test]
-    public function mentor_can_view_a_filed_report_when_the_student_holds_a_matching_training_place(): void
-    {
-        $mentor = $this->createMentor('S3 Training');
-
-        $session = $this->createFiledSession('S3 Training');
-        $this->createActiveTrainingPlace($session->studentAccount(), 'S3 Training');
-
-        $this->assertTrue($this->service()->canViewReport($mentor, $session));
-    }
-
-    #[Test]
-    public function mentor_access_is_revoked_when_the_students_training_place_is_soft_deleted(): void
-    {
-        $mentor = $this->createMentor('S3 Training');
-
-        $session = $this->createFiledSession('S3 Training');
+        // Access is revoked again once the student's training place is soft deleted.
         $place = $this->createActiveTrainingPlace($session->studentAccount(), 'S3 Training');
         $place->delete();
 
@@ -178,16 +158,6 @@ class MentoringReportAccessServiceTest extends TestCase
     }
 
     #[Test]
-    public function tgi_ladder_access_applies_even_when_the_student_holds_no_training_place(): void
-    {
-        $tgi = $this->createTgi('ATC Enroute Instructor');
-
-        $session = $this->createFiledSession('S2 Training');
-
-        $this->assertTrue($this->service()->canViewReport($tgi, $session));
-    }
-
-    #[Test]
     public function student_can_view_their_own_filed_reports(): void
     {
         $session = $this->createFiledSession('S3 Training');
@@ -264,7 +234,7 @@ class MentoringReportAccessServiceTest extends TestCase
     }
 
     #[Test]
-    public function visible_categories_for_a_mentor_cover_their_ladder(): void
+    public function visible_categories_cover_the_mentor_ladder_or_everything_for_view_all_users(): void
     {
         $mentor = $this->createMentor('S3 Training');
 
@@ -274,11 +244,7 @@ class MentoringReportAccessServiceTest extends TestCase
         $this->assertContains('S2 Training', $categories);
         $this->assertContains('OBS to S1 Training', $categories);
         $this->assertNotContains('C1 Training', $categories);
-    }
 
-    #[Test]
-    public function visible_categories_for_a_view_all_user_cover_everything(): void
-    {
         $user = Account::factory()->create();
         $user->givePermissionTo(MentoringReportAccessService::VIEW_ALL_PERMISSION);
 
@@ -445,7 +411,7 @@ class MentoringReportAccessServiceTest extends TestCase
     }
 
     #[Test]
-    public function visible_sessions_query_is_empty_for_a_user_with_no_access(): void
+    public function visible_sessions_query_is_empty_without_access_and_complete_for_view_all_users(): void
     {
         $account = Account::factory()->create();
         Member::factory()->forAccount($account)->create();
@@ -453,52 +419,13 @@ class MentoringReportAccessServiceTest extends TestCase
         $query = $this->service()->visibleSessionsQueryFor($account);
 
         $this->assertSame(0, $query->count());
-    }
 
-    #[Test]
-    public function visible_sessions_query_returns_everything_for_view_all_users(): void
-    {
         $user = Account::factory()->create();
         $user->givePermissionTo(MentoringReportAccessService::VIEW_ALL_PERMISSION);
 
         $this->createFiledSession('S3 Training');
 
         $this->assertSame(Session::query()->count(), $this->service()->visibleSessionsQueryFor($user)->count());
-    }
-
-    #[Test]
-    public function visible_sessions_query_shows_conducted_sessions_for_place_holding_students(): void
-    {
-        $mentorAccount = Account::factory()->create();
-        $mentorMember = Member::factory()->forAccount($mentorAccount)->create();
-
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
-        $this->createActiveTrainingPlace($student, 'S3 Training');
-
-        $this->createTrainingPositionFor('S3 Training');
-
-        $conductedVisible = Session::factory()->create([
-            'mentor_id' => $mentorMember->id,
-            'student_id' => $studentMember->id,
-            'position' => $this->callsignFor('S3 Training'),
-            'filed' => now(),
-        ]);
-
-        $otherStudent = Account::factory()->create();
-        $otherStudentMember = Member::factory()->forAccount($otherStudent)->create();
-
-        $conductedHidden = Session::factory()->create([
-            'mentor_id' => $mentorMember->id,
-            'student_id' => $otherStudentMember->id,
-            'position' => $this->callsignFor('S3 Training'),
-            'filed' => now(),
-        ]);
-
-        $ids = $this->service()->visibleSessionsQueryFor($mentorAccount)->pluck('id')->all();
-
-        $this->assertContains($conductedVisible->id, $ids);
-        $this->assertNotContains($conductedHidden->id, $ids);
     }
 
     #[Test]

@@ -58,7 +58,7 @@ class TrainingGroupStatisticsServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_calculates_average_sessions_to_rating_for_completed_training_places(): void
+    public function it_calculates_average_sessions_to_rating_and_duration_for_completed_training_places(): void
     {
         $category = 'S2 Training';
         $callsign = 'EGKK_TWR';
@@ -77,32 +77,9 @@ class TrainingGroupStatisticsServiceTest extends TestCase
         $this->createCompletedSession($studentTwo->member->id, $callsign, now()->subDays(40));
 
         $this->assertSame(2.0, $this->service->averageSessionsToRating($category));
-    }
 
-    #[Test]
-    public function it_calculates_average_training_duration_for_completed_training_places(): void
-    {
-        $category = 'S2 Training';
-        $trainingPosition = $this->createTrainingPosition($category, 'EGKK_TWR');
-
-        $studentOne = $this->createAccountWithMember();
-        $studentTwo = $this->createAccountWithMember();
-
-        $this->createCompletedTrainingPlace(
-            $studentOne,
-            $trainingPosition,
-            Carbon::parse('2024-01-01'),
-            Carbon::parse('2024-01-11'),
-        );
-
-        $this->createCompletedTrainingPlace(
-            $studentTwo,
-            $trainingPosition,
-            Carbon::parse('2024-01-01'),
-            Carbon::parse('2024-01-21'),
-        );
-
-        $this->assertSame(15.0, $this->service->averageTrainingDurationDays($category));
+        // Training durations are 50 and 70 days.
+        $this->assertSame(60.0, $this->service->averageTrainingDurationDays($category));
     }
 
     #[Test]
@@ -142,18 +119,6 @@ class TrainingGroupStatisticsServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_null_for_exam_first_pass_rate_when_category_has_no_exam_mapping(): void
-    {
-        $category = 'Heathrow GMC';
-        $trainingPosition = $this->createTrainingPosition($category, 'EGLL_GMC');
-
-        $student = $this->createAccountWithMember();
-        $this->createCompletedTrainingPlace($student, $trainingPosition, now()->subDays(90), now()->subDays(10));
-
-        $this->assertNull($this->service->examFirstPassRate($category));
-    }
-
-    #[Test]
     public function it_returns_null_averages_when_no_completed_training_places_exist(): void
     {
         $category = 'S2 Training';
@@ -167,6 +132,13 @@ class TrainingGroupStatisticsServiceTest extends TestCase
         $this->assertNull($this->service->averageSessionsToRating($category));
         $this->assertNull($this->service->averageTrainingDurationDays($category));
         $this->assertNull($this->service->examFirstPassRate($category));
+
+        // Categories without an exam mapping have no first pass rate.
+        $unmappedCategory = 'Heathrow GMC';
+        $unmappedPosition = $this->createTrainingPosition($unmappedCategory, 'EGLL_GMC');
+        $this->createCompletedTrainingPlace($this->createAccountWithMember(), $unmappedPosition, now()->subDays(90), now()->subDays(10));
+
+        $this->assertNull($this->service->examFirstPassRate($unmappedCategory));
     }
 
     private function createTrainingPosition(string $category, string $callsign): TrainingPosition

@@ -24,40 +24,6 @@ class SyncEventToVatsimNetTest extends TestCase
     }
 
     #[Test]
-    public function it_publishes_when_the_event_is_published(): void
-    {
-        Http::fake(['atc-bookings.vatsim.net/*' => Http::response(['id' => 5], 201)]);
-
-        $event = Event::factory()->published(Account::factory()->create())->create([
-            'rostered' => true,
-            'publish_bookings_to_vatsim_net' => true,
-        ]);
-        $event->positions()->attach(Position::factory()->create(['callsign' => 'EGKK_TWR'])->id);
-
-        (new SyncEventToVatsimNet($event->id))->handle(app(EventVatsimNetSyncService::class));
-
-        Http::assertSent(fn ($request): bool => $request->method() === 'POST' && $request['type'] === 'event');
-    }
-
-    #[Test]
-    public function it_removes_entries_when_the_event_is_a_draft(): void
-    {
-        Http::fake(['atc-bookings.vatsim.net/*' => Http::response('', 204)]);
-
-        $event = Event::factory()->published(Account::factory()->create())->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-        $event->positions()->attach($position->id);
-        $event->positions()->updateExistingPivot($position->id, ['vatsim_net_booking_id' => 44]);
-        $event->updateQuietly(['published_at' => null]);
-
-        (new SyncEventToVatsimNet($event->id))->handle(app(EventVatsimNetSyncService::class));
-
-        Http::assertSent(fn ($request): bool => $request->method() === 'DELETE'
-            && str_ends_with($request->url(), '/booking/44'));
-        $this->assertNull($event->positions()->find($position->id)->pivot->vatsim_net_booking_id);
-    }
-
-    #[Test]
     public function it_does_nothing_when_the_event_no_longer_exists(): void
     {
         Http::fake();

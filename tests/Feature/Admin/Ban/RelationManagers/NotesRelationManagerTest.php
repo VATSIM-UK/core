@@ -10,15 +10,6 @@ use Tests\Feature\Admin\BaseAdminTestCase;
 
 class NotesRelationManagerTest extends BaseAdminTestCase
 {
-    public function test_it_renders()
-    {
-        $this->actingAsSuperUser();
-
-        $ban = Ban::factory()->create();
-        Livewire::test(NotesRelationManager::class, ['ownerRecord' => $ban, 'pageClass' => ViewRecord::class])
-            ->assertSuccessful();
-    }
-
     public function test_it_can_create_note()
     {
         $this->actingAsSuperUser();

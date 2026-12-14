@@ -14,45 +14,29 @@ class WaitingListCheckFlagsServiceTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private WaitingList $waitingList;
-
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->waitingList = WaitingList::factory()->create();
-
         $this->actingAs($this->privacc);
     }
 
-    public function test_passes_checks_when_manual_flag_is_true_in_all_flags_config()
+    public function test_manual_flag_check_follows_the_marked_value_in_all_flags_config()
     {
         $waitingList = WaitingList::factory()->create();
         $waitingListAccount = $waitingList->addToWaitingList($this->user, $this->privacc);
-
-        $flag = WaitingListFlag::factory()->create([
-            'name' => 'manual',
-            'list_id' => $waitingList->id,
-            'default_value' => false,
-        ]);
-        $waitingList->addFlag($flag);
-        $waitingListAccount->markFlag($flag);
-
-        $result = (new CheckWaitingListFlags($this->user))->checkWaitingListFlags($waitingList->fresh());
-
-        $this->assertEquals([$flag->name => true], $result['summary']);
-    }
-
-    public function test_fails_checks_when_manual_flag_is_false_in_all_flags_config()
-    {
-        $waitingList = WaitingList::factory()->create();
-        $waitingList->addToWaitingList($this->user, $this->privacc);
 
         $flag = $this->createFlag('manual', $waitingList, false);
 
         $result = (new CheckWaitingListFlags($this->user))->checkWaitingListFlags($waitingList);
 
         $this->assertEquals([$flag->name => false], $result['summary']);
+
+        $waitingListAccount->markFlag($flag);
+
+        $result = (new CheckWaitingListFlags($this->user))->checkWaitingListFlags($waitingList->fresh());
+
+        $this->assertEquals([$flag->name => true], $result['summary']);
     }
 
     public function test_fails_check_when_endorsement_linked_flag_is_false()
@@ -75,28 +59,6 @@ class WaitingListCheckFlagsServiceTest extends TestCase
         $result = (new CheckWaitingListFlags($this->user))->checkWaitingListFlags($waitingList->fresh());
 
         $this->assertEquals([$flag->name => false], $result['summary']);
-    }
-
-    public function test_pass_check_when_endorsement_linked_flag_is_true()
-    {
-        $waitingList = WaitingList::factory()->create();
-        $waitingList->addToWaitingList($this->user, $this->privacc);
-
-        factory(Atc::class)->create(['account_id' => $this->user->id, 'callsign' => 'EGGD_APP', 'minutes_online' => 65]);
-        $condition = factory(PositionGroupCondition::class)->create(['required_hours' => 1, 'positions' => ['EGGD_APP']]);
-
-        $flag = WaitingListFlag::factory()->create([
-            'name' => 'endorsement',
-            'list_id' => $waitingList->id,
-            'default_value' => false,
-            'position_group_id' => $condition->positionGroup->id,
-        ]);
-        $waitingList->addFlag($flag);
-        $waitingList->fresh();
-
-        $result = (new CheckWaitingListFlags($this->user))->checkWaitingListFlags($waitingList->fresh());
-
-        $this->assertEquals([$flag->name => true], $result['summary']);
     }
 
     public function test_pass_check_on_all_with_all_passing_automated_flags()

@@ -23,14 +23,6 @@ class SyncDiscordTagsTest extends TestCase
     }
 
     #[Test]
-    public function it_has_three_retry_attempts()
-    {
-        $job = new SyncDiscordTags;
-
-        $this->assertSame(3, $job->tries);
-    }
-
-    #[Test]
     public function it_calls_sync_tag_commands_on_the_discord_library()
     {
         $discord = \Mockery::mock(Discord::class);

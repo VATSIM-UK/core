@@ -25,6 +25,9 @@ use Tests\TestCase;
 
 class UpdateRosterCommandTest extends TestCase
 {
+    /** @var array<string, PositionGroup> */
+    private array $positionGroups = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -33,95 +36,64 @@ class UpdateRosterCommandTest extends TestCase
     }
 
     #[Test]
-    public function it_keeps_a_visitor_who_only_holds_the_shanwick_endorsement_on_the_roster(): void
+    public function it_applies_the_shanwick_visitor_exemption(): void
     {
-        $account = $this->makeController('VISITING');
-        $this->giveGroupEndorsement($account, PositionGroup::SHANWICK_POSITION_GROUP);
+        // Visitor who only holds the Shanwick endorsement: kept
+        $shanwickOnlyVisitor = $this->makeController('VISITING');
+        $this->giveGroupEndorsement($shanwickOnlyVisitor, PositionGroup::SHANWICK_POSITION_GROUP);
 
-        $this->runRosterUpdate();
-
-        $this->assertDatabaseHas('roster', ['account_id' => $account->id]);
-        $this->assertDatabaseMissing('roster_history', ['account_id' => $account->id]);
-        Notification::assertNotSentTo($account, RemovedFromRoster::class);
-    }
-
-    #[Test]
-    public function it_keeps_a_visitor_endorsed_on_a_position_in_the_shanwick_group(): void
-    {
-        $account = $this->makeController('VISITING');
-
-        $positionGroup = PositionGroup::factory()->create(['name' => PositionGroup::SHANWICK_POSITION_GROUP]);
+        // Visitor endorsed on a position in the Shanwick group: kept
+        $shanwickPositionVisitor = $this->makeController('VISITING');
         $position = Position::factory()->create();
-        $positionGroup->positions()->attach($position->id);
+        $this->positionGroup(PositionGroup::SHANWICK_POSITION_GROUP)->positions()->attach($position->id);
 
         Endorsement::createQuietly([
-            'account_id' => $account->id,
+            'account_id' => $shanwickPositionVisitor->id,
             'endorsable_type' => Position::class,
             'endorsable_id' => $position->id,
         ]);
 
-        $this->runRosterUpdate();
+        // Visitor with endorsements beyond Shanwick: removed
+        $beyondShanwickVisitor = $this->makeController('VISITING');
+        $this->giveGroupEndorsement($beyondShanwickVisitor, PositionGroup::SHANWICK_POSITION_GROUP);
+        $this->giveGroupEndorsement($beyondShanwickVisitor, 'Heathrow');
 
-        $this->assertDatabaseHas('roster', ['account_id' => $account->id]);
-    }
+        // Home member who only holds the Shanwick endorsement: removed
+        $shanwickOnlyHomeMember = $this->makeController('DIVISION');
+        $this->giveGroupEndorsement($shanwickOnlyHomeMember, PositionGroup::SHANWICK_POSITION_GROUP);
 
-    #[Test]
-    public function it_removes_a_visitor_who_holds_endorsements_beyond_shanwick(): void
-    {
-        $account = $this->makeController('VISITING');
-        $this->giveGroupEndorsement($account, PositionGroup::SHANWICK_POSITION_GROUP);
-        $this->giveGroupEndorsement($account, 'Heathrow');
+        // Visitor without endorsements on a roster membership waiting list: removed from roster and list
+        $nonShanwickVisitor = $this->makeController('VISITING');
+        $nonShanwickWaitingListAccountId = $this->addToRosterMembershipWaitingList($nonShanwickVisitor);
 
-        $this->runRosterUpdate();
-
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-        $this->assertDatabaseHas('roster_history', ['account_id' => $account->id]);
-        Notification::assertSentTo($account, RemovedFromRoster::class);
-    }
-
-    #[Test]
-    public function it_removes_a_visitor_without_any_endorsements(): void
-    {
-        $account = $this->makeController('VISITING');
+        // Shanwick-only visitor on a roster membership waiting list: kept on the list
+        $shanwickWaitingListVisitor = $this->makeController('VISITING');
+        $this->giveGroupEndorsement($shanwickWaitingListVisitor, PositionGroup::SHANWICK_POSITION_GROUP);
+        $shanwickWaitingListAccountId = $this->addToRosterMembershipWaitingList($shanwickWaitingListVisitor);
 
         $this->runRosterUpdate();
 
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-        $this->assertDatabaseHas('roster_history', ['account_id' => $account->id]);
-    }
+        $this->assertDatabaseHas('roster', ['account_id' => $shanwickOnlyVisitor->id]);
+        $this->assertDatabaseMissing('roster_history', ['account_id' => $shanwickOnlyVisitor->id]);
+        Notification::assertNotSentTo($shanwickOnlyVisitor, RemovedFromRoster::class);
 
-    #[Test]
-    public function it_removes_a_home_member_who_only_holds_the_shanwick_endorsement(): void
-    {
-        $account = $this->makeController('DIVISION');
-        $this->giveGroupEndorsement($account, PositionGroup::SHANWICK_POSITION_GROUP);
+        $this->assertDatabaseHas('roster', ['account_id' => $shanwickPositionVisitor->id]);
 
-        $this->runRosterUpdate();
+        $this->assertDatabaseMissing('roster', ['account_id' => $beyondShanwickVisitor->id]);
+        $this->assertDatabaseHas('roster_history', ['account_id' => $beyondShanwickVisitor->id]);
+        Notification::assertSentTo($beyondShanwickVisitor, RemovedFromRoster::class);
 
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-        $this->assertDatabaseHas('roster_history', ['account_id' => $account->id]);
-    }
+        $this->assertDatabaseMissing('roster', ['account_id' => $shanwickOnlyHomeMember->id]);
+        $this->assertDatabaseHas('roster_history', ['account_id' => $shanwickOnlyHomeMember->id]);
 
-    #[Test]
-    public function it_removes_a_non_shanwick_visitor_from_a_roster_membership_waiting_list(): void
-    {
-        $account = $this->makeController('VISITING');
+        $this->assertDatabaseMissing('roster', ['account_id' => $nonShanwickVisitor->id]);
+        $this->assertDatabaseHas('roster_history', ['account_id' => $nonShanwickVisitor->id]);
+        $this->assertSoftDeleted('training_waiting_list_account', ['id' => $nonShanwickWaitingListAccountId]);
 
-        $waitingList = WaitingList::factory()->create([
-            'department' => WaitingList::ATC_DEPARTMENT,
-            'requires_roster_membership' => true,
+        $this->assertDatabaseHas('training_waiting_list_account', [
+            'id' => $shanwickWaitingListAccountId,
+            'deleted_at' => null,
         ]);
-
-        $waitingListAccountId = DB::table('training_waiting_list_account')->insertGetId([
-            'list_id' => $waitingList->id,
-            'account_id' => $account->id,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        $this->runRosterUpdate();
-
-        $this->assertSoftDeleted('training_waiting_list_account', ['id' => $waitingListAccountId]);
     }
 
     #[Test]
@@ -142,103 +114,46 @@ class UpdateRosterCommandTest extends TestCase
     }
 
     #[Test]
-    public function it_keeps_a_shanwick_only_visitor_on_a_roster_membership_waiting_list(): void
+    public function it_applies_the_hours_requirement_without_adding_controllers(): void
     {
-        $account = $this->makeController('VISITING');
-        $this->giveGroupEndorsement($account, PositionGroup::SHANWICK_POSITION_GROUP);
+        // Eligible controller not already on the roster: not added
+        $notOnRoster = Account::factory()->create();
+        $notOnRoster->addState(State::findByCode('DIVISION'));
+        $this->giveControllingHours($notOnRoster);
 
-        $waitingList = WaitingList::factory()->create([
-            'department' => WaitingList::ATC_DEPARTMENT,
-            'requires_roster_membership' => true,
-        ]);
+        // Controller removed from the roster: not re-added
+        $removed = $this->makeController('DIVISION');
+        $this->giveControllingHours($removed);
 
-        $waitingListAccountId = DB::table('training_waiting_list_account')->insertGetId([
-            'list_id' => $waitingList->id,
-            'account_id' => $account->id,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        Roster::withoutGlobalScopes()->where('account_id', $removed->id)->first()->remove();
 
-        $this->runRosterUpdate();
+        $this->assertDatabaseMissing('roster', ['account_id' => $removed->id]);
 
-        $this->assertDatabaseHas('training_waiting_list_account', [
-            'id' => $waitingListAccountId,
-            'deleted_at' => null,
-        ]);
-    }
+        // Newly qualified S1 who has not met the hours requirement: kept
+        $newS1 = $this->makeController('DIVISION');
+        $this->giveS1Qualification($newS1, now()->subMonth());
 
-    #[Test]
-    public function it_does_not_add_an_eligible_controller_who_is_not_already_on_the_roster(): void
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $this->giveControllingHours($account);
+        // S1 past their first full quarter without the hours: removed
+        $oldS1 = $this->makeController('DIVISION');
+        $this->giveS1Qualification($oldS1, now()->subMonths(4));
 
-        $this->runRosterUpdate();
-
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-    }
-
-    #[Test]
-    public function it_does_not_re_add_a_controller_who_was_removed_from_the_roster(): void
-    {
-        $account = $this->makeController('DIVISION');
-        $this->giveControllingHours($account);
-
-        Roster::withoutGlobalScopes()->where('account_id', $account->id)->first()->remove();
-
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-
-        $this->runRosterUpdate();
-
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-    }
-
-    #[Test]
-    public function it_keeps_a_newly_qualified_s1_who_has_not_met_the_hours_requirement(): void
-    {
-        $account = $this->makeController('DIVISION');
-        $this->giveS1Qualification($account, now()->subMonth());
-
-        $this->runRosterUpdate();
-
-        $this->assertDatabaseHas('roster', ['account_id' => $account->id]);
-        Notification::assertNotSentTo($account, RemovedFromRoster::class);
-    }
-
-    #[Test]
-    public function it_removes_an_s1_who_has_not_met_the_hours_requirement_after_their_first_full_quarter(): void
-    {
-        $account = $this->makeController('DIVISION');
-        $this->giveS1Qualification($account, now()->subMonths(4));
-
-        $this->runRosterUpdate();
-
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-        Notification::assertSentTo($account, RemovedFromRoster::class);
-    }
-
-    #[Test]
-    public function it_removes_an_ineligible_account_from_a_roster_membership_waiting_list_even_if_it_meets_the_hours_requirement(): void
-    {
         // A manually removed controller who still meets the hours requirement is not on the roster, so they should no longer count as a roster member for waiting lists.
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $this->giveControllingHours($account);
-
-        $waitingList = WaitingList::factory()->create([
-            'department' => WaitingList::ATC_DEPARTMENT,
-            'requires_roster_membership' => true,
-        ]);
-
-        $waitingListAccountId = DB::table('training_waiting_list_account')->insertGetId([
-            'list_id' => $waitingList->id,
-            'account_id' => $account->id,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $ineligible = Account::factory()->create();
+        $ineligible->addState(State::findByCode('DIVISION'));
+        $this->giveControllingHours($ineligible);
+        $waitingListAccountId = $this->addToRosterMembershipWaitingList($ineligible);
 
         $this->runRosterUpdate();
+
+        $this->assertDatabaseMissing('roster', ['account_id' => $notOnRoster->id]);
+
+        $this->assertDatabaseMissing('roster', ['account_id' => $removed->id]);
+
+        $this->assertDatabaseHas('roster', ['account_id' => $newS1->id]);
+        Notification::assertNotSentTo($newS1, RemovedFromRoster::class);
+
+        $this->assertDatabaseMissing('roster', ['account_id' => $oldS1->id]);
+        Notification::assertSentTo($oldS1, RemovedFromRoster::class);
 
         $this->assertSoftDeleted('training_waiting_list_account', ['id' => $waitingListAccountId]);
     }
@@ -276,12 +191,32 @@ class UpdateRosterCommandTest extends TestCase
         ]);
     }
 
+    private function positionGroup(string $name): PositionGroup
+    {
+        return $this->positionGroups[$name] ??= PositionGroup::factory()->create(['name' => $name]);
+    }
+
     private function giveGroupEndorsement(Account $account, string $positionGroupName): Endorsement
     {
         return Endorsement::createQuietly([
             'account_id' => $account->id,
             'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => PositionGroup::factory()->create(['name' => $positionGroupName])->id,
+            'endorsable_id' => $this->positionGroup($positionGroupName)->id,
+        ]);
+    }
+
+    private function addToRosterMembershipWaitingList(Account $account): int
+    {
+        $waitingList = WaitingList::factory()->create([
+            'department' => WaitingList::ATC_DEPARTMENT,
+            'requires_roster_membership' => true,
+        ]);
+
+        return DB::table('training_waiting_list_account')->insertGetId([
+            'list_id' => $waitingList->id,
+            'account_id' => $account->id,
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     }
 

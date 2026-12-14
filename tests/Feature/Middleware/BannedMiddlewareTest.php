@@ -27,7 +27,7 @@ class BannedMiddlewareTest extends TestCase
     }
 
     #[Test]
-    public function test_local_banned_user_is_redirected_to_correct_route()
+    public function test_local_banned_user_is_redirected_to_and_can_view_the_banned_local_page()
     {
         $account = Account::factory()->create();
         $banReason = Reason::factory()->create();
@@ -37,24 +37,15 @@ class BannedMiddlewareTest extends TestCase
         $this->actingAs($account)
             ->get(route('mship.manage.dashboard'))
             ->assertRedirect(route('banned.local'));
+
+        $this->actingAs($account->refresh())
+            ->get(route('banned.local'))
+            ->assertOk();
     }
 
     #[Test]
     public function test_banned_local_page_requires_authentication()
     {
         $this->get(route('banned.local'))->assertRedirect(route('landing'));
-    }
-
-    #[Test]
-    public function test_local_banned_user_can_view_banned_local_page()
-    {
-        $account = Account::factory()->create();
-        $banReason = Reason::factory()->create();
-
-        $account->addBan($banReason, 'Local ban', 'Ban note.');
-
-        $this->actingAs($account->refresh())
-            ->get(route('banned.local'))
-            ->assertOk();
     }
 }

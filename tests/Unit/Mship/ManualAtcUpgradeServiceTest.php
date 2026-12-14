@@ -15,46 +15,35 @@ class ManualAtcUpgradeServiceTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_returns_obs_as_next_atc_rating_when_user_has_no_atc_quals()
-    {
-        $account = Account::factory()->create();
-
-        $obs = Qualification::code('OBS')->first();
-
-        $next = ManualAtcUpgradeService::getNextAtcQualification($account);
-
-        $this->assertNotNull($next);
-        $this->assertEquals($obs->id, $next->id);
-    }
-
-    #[Test]
-    public function it_returns_next_atc_rating_based_on_current_max_vatsim_value()
+    public function it_returns_the_next_atc_rating()
     {
         $account = Account::factory()->create();
 
         $obs = Qualification::code('OBS')->first();
         $s1 = Qualification::code('S1')->first();
 
-        // Give the account OBS, so next should be S1
-        $account->addQualification($obs);
-
+        // No ATC qualifications: next is OBS
         $next = ManualAtcUpgradeService::getNextAtcQualification($account);
 
         $this->assertNotNull($next);
+        $this->assertEquals($obs->id, $next->id);
+
+        // Give the account OBS, so next should be S1
+        $account->addQualification($obs);
+
+        $next = ManualAtcUpgradeService::getNextAtcQualification($account->fresh());
+
+        $this->assertNotNull($next);
         $this->assertEquals($s1->id, $next->id);
-    }
 
-    #[Test]
-    public function it_never_returns_c2_as_next_atc_rating()
-    {
-        $account = Account::factory()->create();
-
+        // C2 is never returned
+        $c1Account = Account::factory()->create();
         $c1 = Qualification::code('C1')->first();
         $c2 = Qualification::code('C2')->first();
 
-        $account->addQualification($c1);
+        $c1Account->addQualification($c1);
 
-        $next = ManualAtcUpgradeService::getNextAtcQualification($account);
+        $next = ManualAtcUpgradeService::getNextAtcQualification($c1Account);
 
         $this->assertNotNull($next);
         $this->assertNotEquals($c2->id, $next->id);

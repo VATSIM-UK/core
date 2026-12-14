@@ -13,14 +13,12 @@ use Tests\Feature\Admin\BaseAdminTestCase;
 
 class ViewBanPageTest extends BaseAdminTestCase
 {
-    public function test_can_only_modify_when_permitted_by_policy()
+    public function test_can_only_modify_or_repeal_when_permitted_by_policy()
     {
-        $this->assertActionDependentOnPolicy(ViewBan::class, 'edit', BanPolicy::class, 'update', Ban::factory()->create()->id);
-    }
+        $banId = Ban::factory()->create()->id;
 
-    public function test_can_only_repeal_when_permitted_by_policy()
-    {
-        $this->assertActionDependentOnPolicy(ViewBan::class, 'repeal', BanPolicy::class, null, Ban::factory()->create()->id);
+        $this->assertActionDependentOnPolicy(ViewBan::class, 'edit', BanPolicy::class, 'update', $banId);
+        $this->assertActionDependentOnPolicy(ViewBan::class, 'repeal', BanPolicy::class, null, $banId);
     }
 
     public function test_modify_ban_action_works()

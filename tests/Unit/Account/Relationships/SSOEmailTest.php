@@ -28,18 +28,12 @@ class SSOEmailTest extends TestCase
     }
 
     #[Test]
-    public function it_can_assign_sso_email()
+    public function it_can_assign_and_change_assignment()
     {
         $this->assertEquals(0, \App\Models\Sso\Email::count());
 
         $this->email->assignToSso($this->ssoService);
         $this->assertDatabaseHas('mship_oauth_emails', ['account_email_id' => $this->email->id, 'sso_account_id' => $this->ssoService->id]);
-    }
-
-    #[Test]
-    public function it_can_change_assignment()
-    {
-        $this->email->assignToSso($this->ssoService);
         $this->assertEquals(1, \App\Models\Sso\Email::count());
 
         $this->secondEmail->assignToSso($this->ssoService);

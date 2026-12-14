@@ -50,35 +50,25 @@ class ExaminerRepositoryTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_the_cts_member_id_for_examiner_details()
+    public function it_returns_examiner_details_by_scope()
     {
         $account = Account::factory()->create();
         $account->assignRole('ATC Examiner (APP)');
         $member = Member::factory()->forAccount($account)->create();
 
+        // An examiner without a CTS member is excluded
+        $withoutMember = Account::factory()->create();
+        $withoutMember->assignRole('ATC Examiner (APP)');
+
         $examiners = $this->subjectUnderTest->getExaminerDetailsByScope('app');
 
+        $this->assertCount(1, $examiners);
         $this->assertSame([
             'cid' => $account->id,
             'name' => $account->name,
             'id' => $member->id,
         ], $examiners->first());
-    }
 
-    #[Test]
-    public function it_excludes_an_examiner_account_without_a_cts_member()
-    {
-        $account = Account::factory()->create();
-        $account->assignRole('ATC Examiner (APP)');
-
-        $examiners = $this->subjectUnderTest->getExaminerDetailsByScope('app');
-
-        $this->assertCount(0, $examiners);
-    }
-
-    #[Test]
-    public function it_rejects_an_unknown_examiner_scope()
-    {
         $this->expectException(InvalidArgumentException::class);
 
         $this->subjectUnderTest->getExaminerDetailsByScope('unknown');

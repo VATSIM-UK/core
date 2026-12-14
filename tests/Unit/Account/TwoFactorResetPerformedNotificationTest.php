@@ -23,14 +23,6 @@ class TwoFactorResetPerformedNotificationTest extends TestCase
         $this->assertStringContainsString(e($administrator->name), $rendered);
         $this->assertStringContainsString(e($target->name), $rendered);
         $this->assertStringContainsString('HELPDESK-1234: lost device', $rendered);
-    }
-
-    #[Test]
-    public function it_sends_by_mail_and_database(): void
-    {
-        $target = Account::factory()->create();
-        $administrator = Account::factory()->create();
-        $recipient = factory(Contact::class)->create(['name' => 'Privileged Access']);
 
         $this->assertEquals(
             ['mail', 'database'],

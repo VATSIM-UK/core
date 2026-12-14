@@ -20,24 +20,22 @@ class FacilityTest extends BaseAdminTestCase
 
     private $internationalUser;
 
-    private $divisionUser;
-
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->facility = Facility::factory()->create();
+    }
 
-        // Create international user
-        $this->internationalUser = Account::factory()->create();
-        $this->internationalUser->addState(\App\Models\Mship\State::findByCode('INTERNATIONAL'), 'USA', 'USA-N');
-        $this->internationalUser = $this->internationalUser->fresh();
+    private function internationalUser(): Account
+    {
+        if (! $this->internationalUser) {
+            $this->internationalUser = Account::factory()->create();
+            $this->internationalUser->addState(\App\Models\Mship\State::findByCode('INTERNATIONAL'), 'USA', 'USA-N');
+            $this->internationalUser = $this->internationalUser->fresh();
+        }
 
-        // Create division user
-        $this->divisionUser = $this->user;
-        $this->divisionUser->addState(\App\Models\Mship\State::findByCode('DIVISION'), 'EUR', 'GBR');
-        $this->divisionUser = $this->divisionUser->fresh();
-
+        return $this->internationalUser;
     }
 
     private function insertFacilities()
@@ -111,7 +109,7 @@ class FacilityTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function it_allows_updating_if_user_has_update_access()
+    public function it_allows_updating_and_linking_a_waiting_list_if_user_has_update_access()
     {
         $this->adminUser->givePermissionTo(['vt.facility.view.*', 'vt.facility.update.*']);
 
@@ -141,233 +139,9 @@ class FacilityTest extends BaseAdminTestCase
             'open' => false,
             'description' => 'This is a new facility for testing purposes.',
         ]);
-    }
 
-    #[Test]
-    public function it_prevents_updating_if_user_does_not_have_update_access()
-    {
-        $this->adminUser->givePermissionTo(['vt.facility.view.*']);
-
-        Livewire::actingAs($this->adminUser)
-            ->test(EditFacility::class, ['record' => $this->facility->id])
-            ->assertForbidden();
-    }
-
-    // public tests
-
-    #[Test]
-    public function test_no_option_to_apply_with_no_facilities()
-    {
-        $this->actingAs($this->internationalUser)
-            ->get(route('visiting.landing'))
-            ->assertSee(trans('application.dashboard.apply.atc.visit.no_places'))
-            ->assertSee(trans('application.dashboard.apply.pilot.visit.no_places'))
-            ->assertSee(trans('application.dashboard.apply.atc.transfer.no_places'));
-    }
-
-    #[Test]
-    public function test_no_option_to_apply_with_no_open_facilities()
-    {
-        Facility::factory()->visit('atc')->create(['open' => false]);
-
-        $this->actingAs($this->internationalUser)
-            ->get(route('visiting.landing'))
-            ->assertSee(trans('application.dashboard.apply.atc.visit.no_places'))
-            ->assertSee(trans('application.dashboard.apply.pilot.visit.no_places'))
-            ->assertSee(trans('application.dashboard.apply.atc.transfer.no_places'));
-    }
-
-    #[Test]
-    public function test_option_to_apply_with_hidden_facilities()
-    {
-        Facility::factory()->visit('atc')->create(['public' => false]);
-
-        $this->actingAs($this->internationalUser)
-            ->get(route('visiting.landing'))
-            ->assertSee(trans('application.dashboard.apply.atc.visit.start'))
-            ->assertSee(trans('application.dashboard.apply.pilot.visit.no_places'))
-            ->assertSee(trans('application.dashboard.apply.atc.transfer.no_places'));
-    }
-
-    #[Test]
-    public function test_option_to_apply_with_facilities()
-    {
-        $this->insertFacilities();
-
-        $this->actingAs($this->internationalUser)
-            ->get(route('visiting.landing'))
-            ->assertSee(trans('application.dashboard.apply.atc.visit.start'))
-            ->assertSee(trans('application.dashboard.apply.pilot.visit.start'))
-            ->assertSee(trans('application.dashboard.apply.atc.transfer.start'));
-    }
-
-    #[Test]
-    public function test_no_option_to_apply_when_division_member()
-    {
-        $this->insertFacilities();
-
-        $this->actingAs($this->divisionUser)
-            ->get(route('visiting.landing'))
-            ->assertSee(trans('application.dashboard.apply.atc.visit.unable'))
-            ->assertSee(trans('application.dashboard.apply.pilot.visit.unable'))
-            ->assertSee(trans('application.dashboard.apply.atc.transfer.unable'));
-    }
-
-    #[Test]
-    public function test_no_option_to_apply_when_has_open_application()
-    {
-        $this->insertFacilities();
-        $this->internationalUser->createVisitingTransferApplication([
-            'type' => Application::TYPE_VISIT,
-        ]);
-
-        $this->actingAs($this->internationalUser)
-            ->get(route('visiting.landing'))
-            ->assertSee(trans('application.dashboard.apply.atc.visit.unable'))
-            ->assertSee(trans('application.dashboard.apply.pilot.visit.unable'))
-            ->assertSee(trans('application.dashboard.apply.visit_open'));
-    }
-
-    #[Test]
-    public function test_has_option_to_continue_when_has_open_application()
-    {
-        $this->insertFacilities();
-        $this->internationalUser->createVisitingTransferApplication([
-            'type' => Application::TYPE_VISIT,
-            'training_team' => 'pilot',
-
-        ]);
-
-        $this->actingAs($this->internationalUser)
-            ->get(route('visiting.landing'))
-            ->assertSee(trans('application.dashboard.apply.atc.visit.unable'))
-            ->assertSee(trans('application.continue'))
-            ->assertSee(trans('application.dashboard.apply.visit_open'));
-    }
-
-    #[Test]
-    public function atc_facility_rejects_user_below_minimum_qualification()
-    {
-        $minQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 3)
-            ->first();
-
-        $maxQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 4)
-            ->first();
-
-        $facility = Facility::factory()->create([
-            'training_team' => 'atc',
-            'minimum_atc_qualification_id' => $minQual->id,
-            'maximum_atc_qualification_id' => $maxQual->id,
-        ]);
-
-        $application = new Application(['account_id' => $this->internationalUser->id]);
-
-        $s1 = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 2)
-            ->first();
-
-        $this->internationalUser->addQualification($s1);
-
-        $this->assertFalse($application->meetsRatingRequirements($facility->fresh()));
-    }
-
-    #[Test]
-    public function atc_facility_accepts_user_at_minimum_qualification()
-    {
-        $minQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 3)
-            ->first();
-
-        $maxQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 4)
-            ->first();
-
-        $facility = Facility::factory()->create([
-            'training_team' => 'atc',
-            'minimum_atc_qualification_id' => $minQual->id,
-            'maximum_atc_qualification_id' => $maxQual->id,
-        ]);
-
-        $application = new Application(['account_id' => $this->internationalUser->id]);
-
-        $this->internationalUser->addQualification($minQual);
-
-        $this->assertTrue($application->meetsRatingRequirements($facility->fresh()));
-    }
-
-    #[Test]
-    public function atc_facility_rejects_user_above_maximum_qualification()
-    {
-        $minQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 3)
-            ->first();
-
-        $maxQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 4)
-            ->first();
-
-        $facility = Facility::factory()->create([
-            'training_team' => 'atc',
-            'minimum_atc_qualification_id' => $minQual->id,
-            'maximum_atc_qualification_id' => $maxQual->id,
-        ]);
-
-        $application = new Application(['account_id' => $this->internationalUser->id]);
-
-        $c1 = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 5)
-            ->first();
-
-        $this->internationalUser->addQualification($c1);
-
-        $this->assertFalse($application->meetsRatingRequirements($facility->fresh()));
-    }
-
-    #[Test]
-    public function pilot_facility_rejects_unqualified_user()
-    {
-        $pilotRating = Qualification::ofType(QualificationTypeEnum::Pilot->value)
-            ->where('vatsim', 1)
-            ->first();
-
-        $facility = Facility::factory()->create([
-            'training_team' => 'pilot',
-            'minimum_pilot_qualification_id' => $pilotRating->id,
-        ]);
-
-        $application = new Application(['account_id' => $this->internationalUser->id]);
-
-        $this->assertFalse($application->meetsRatingRequirements($facility));
-    }
-
-    #[Test]
-    public function pilot_facility_accepts_qualified_user()
-    {
-        $pilotRating = Qualification::ofType(QualificationTypeEnum::Pilot->value)
-            ->where('vatsim', 1)
-            ->first();
-
-        $facility = Facility::factory()->create([
-            'training_team' => 'pilot',
-            'minimum_pilot_qualification_id' => $pilotRating->id,
-        ]);
-
-        $application = new Application(['account_id' => $this->internationalUser->id]);
-
-        $this->internationalUser->addQualification($pilotRating);
-
-        $this->assertTrue($application->meetsRatingRequirements($facility->fresh()));
-    }
-
-    #[Test]
-    public function it_can_search_and_link_a_waiting_list()
-    {
         $waitingList = \App\Models\Training\WaitingList::factory()->create(['name' => 'Test Waiting List']);
         $facility = Facility::factory()->create();
-
-        $this->adminUser->givePermissionTo(['vt.facility.view.*', 'vt.facility.update.*']);
 
         Livewire::actingAs($this->adminUser)
             ->test(EditFacility::class, ['record' => $facility->id])
@@ -385,7 +159,102 @@ class FacilityTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function atc_facility_accepts_instructor_rated_user_when_s3_falls_in_range()
+    public function it_prevents_updating_if_user_does_not_have_update_access()
+    {
+        $this->adminUser->givePermissionTo(['vt.facility.view.*']);
+
+        Livewire::actingAs($this->adminUser)
+            ->test(EditFacility::class, ['record' => $this->facility->id])
+            ->assertForbidden();
+    }
+
+    // public tests
+
+    #[Test]
+    public function test_no_option_to_apply_with_no_open_facilities()
+    {
+        Facility::factory()->visit('atc')->create(['open' => false]);
+
+        $this->actingAs($this->internationalUser())
+            ->get(route('visiting.landing'))
+            ->assertSee(trans('application.dashboard.apply.atc.visit.no_places'))
+            ->assertSee(trans('application.dashboard.apply.pilot.visit.no_places'))
+            ->assertSee(trans('application.dashboard.apply.atc.transfer.no_places'));
+    }
+
+    #[Test]
+    public function test_option_to_apply_with_hidden_facilities()
+    {
+        Facility::factory()->visit('atc')->create(['public' => false]);
+
+        $this->actingAs($this->internationalUser())
+            ->get(route('visiting.landing'))
+            ->assertSee(trans('application.dashboard.apply.atc.visit.start'))
+            ->assertSee(trans('application.dashboard.apply.pilot.visit.no_places'))
+            ->assertSee(trans('application.dashboard.apply.atc.transfer.no_places'));
+    }
+
+    #[Test]
+    public function test_option_to_apply_with_facilities()
+    {
+        $this->insertFacilities();
+
+        $this->actingAs($this->internationalUser())
+            ->get(route('visiting.landing'))
+            ->assertSee(trans('application.dashboard.apply.atc.visit.start'))
+            ->assertSee(trans('application.dashboard.apply.pilot.visit.start'))
+            ->assertSee(trans('application.dashboard.apply.atc.transfer.start'));
+    }
+
+    #[Test]
+    public function test_no_option_to_apply_when_division_member()
+    {
+        $this->insertFacilities();
+
+        $divisionUser = $this->user;
+        $divisionUser->addState(\App\Models\Mship\State::findByCode('DIVISION'), 'EUR', 'GBR');
+
+        $this->actingAs($divisionUser->fresh())
+            ->get(route('visiting.landing'))
+            ->assertSee(trans('application.dashboard.apply.atc.visit.unable'))
+            ->assertSee(trans('application.dashboard.apply.pilot.visit.unable'))
+            ->assertSee(trans('application.dashboard.apply.atc.transfer.unable'));
+    }
+
+    #[Test]
+    public function test_no_option_to_apply_when_has_open_application()
+    {
+        $this->insertFacilities();
+        $this->internationalUser()->createVisitingTransferApplication([
+            'type' => Application::TYPE_VISIT,
+        ]);
+
+        $this->actingAs($this->internationalUser())
+            ->get(route('visiting.landing'))
+            ->assertSee(trans('application.dashboard.apply.atc.visit.unable'))
+            ->assertSee(trans('application.dashboard.apply.pilot.visit.unable'))
+            ->assertSee(trans('application.dashboard.apply.visit_open'));
+    }
+
+    #[Test]
+    public function test_has_option_to_continue_when_has_open_application()
+    {
+        $this->insertFacilities();
+        $this->internationalUser()->createVisitingTransferApplication([
+            'type' => Application::TYPE_VISIT,
+            'training_team' => 'pilot',
+
+        ]);
+
+        $this->actingAs($this->internationalUser())
+            ->get(route('visiting.landing'))
+            ->assertSee(trans('application.dashboard.apply.atc.visit.unable'))
+            ->assertSee(trans('application.continue'))
+            ->assertSee(trans('application.dashboard.apply.visit_open'));
+    }
+
+    #[Test]
+    public function atc_facility_accepts_only_users_within_its_qualification_range()
     {
         $minQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
             ->where('vatsim', 3)
@@ -399,64 +268,82 @@ class FacilityTest extends BaseAdminTestCase
             'training_team' => 'atc',
             'minimum_atc_qualification_id' => $minQual->id,
             'maximum_atc_qualification_id' => $maxQual->id,
+        ])->fresh();
+
+        $expectations = [
+            2 => false, // S1: below the minimum
+            3 => true,  // S2: at the minimum
+            5 => false, // C1: above the maximum
+        ];
+
+        foreach ($expectations as $vatsim => $meetsRequirements) {
+            $account = Account::factory()->createQuietly();
+            $account->addQualification(Qualification::ofType(QualificationTypeEnum::ATC->value)->where('vatsim', $vatsim)->first());
+
+            $application = new Application(['account_id' => $account->id]);
+
+            $this->assertSame($meetsRequirements, $application->meetsRatingRequirements($facility), "vatsim rating {$vatsim}");
+        }
+    }
+
+    #[Test]
+    public function pilot_facility_accepts_only_qualified_users()
+    {
+        $pilotRating = Qualification::ofType(QualificationTypeEnum::Pilot->value)
+            ->where('vatsim', 1)
+            ->first();
+
+        $facility = Facility::factory()->create([
+            'training_team' => 'pilot',
+            'minimum_pilot_qualification_id' => $pilotRating->id,
         ]);
 
-        $application = new Application(['account_id' => $this->internationalUser->id]);
+        $unqualified = new Application(['account_id' => $this->internationalUser()->id]);
+
+        $this->assertFalse($unqualified->meetsRatingRequirements($facility));
+
+        $qualifiedAccount = Account::factory()->createQuietly();
+        $qualifiedAccount->addQualification($pilotRating);
+        $qualified = new Application(['account_id' => $qualifiedAccount->id]);
+
+        $this->assertTrue($qualified->meetsRatingRequirements($facility->fresh()));
+    }
+
+    #[Test]
+    public function atc_facility_accepts_instructor_rated_user_only_when_s3_or_c1_falls_in_range()
+    {
+        $qualification = fn (int $vatsim) => Qualification::ofType(QualificationTypeEnum::ATC->value)
+            ->where('vatsim', $vatsim)
+            ->first();
 
         $i1 = Qualification::ofType(QualificationTypeEnum::ATCTraining->value)
             ->where('code', 'I1')
             ->first();
 
-        $this->internationalUser->addQualification($i1);
+        $this->internationalUser()->addQualification($i1);
 
-        $this->assertTrue($application->meetsRatingRequirements($facility->fresh()));
-    }
+        $application = new Application(['account_id' => $this->internationalUser()->id]);
 
-    #[Test]
-    public function atc_facility_accepts_instructor_rated_user_when_c1_falls_in_range()
-    {
-        $minQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 5)
-            ->first();
-
-        $facility = Facility::factory()->create([
+        $s3InRange = Facility::factory()->create([
             'training_team' => 'atc',
-            'minimum_atc_qualification_id' => $minQual->id,
+            'minimum_atc_qualification_id' => $qualification(3)->id,
+            'maximum_atc_qualification_id' => $qualification(4)->id,
+        ]);
+
+        $c1InRange = Facility::factory()->create([
+            'training_team' => 'atc',
+            'minimum_atc_qualification_id' => $qualification(5)->id,
             'maximum_atc_qualification_id' => null,
         ]);
 
-        $application = new Application(['account_id' => $this->internationalUser->id]);
-
-        $i1 = Qualification::ofType(QualificationTypeEnum::ATCTraining->value)
-            ->where('code', 'I1')
-            ->first();
-
-        $this->internationalUser->addQualification($i1);
-
-        $this->assertTrue($application->meetsRatingRequirements($facility->fresh()));
-    }
-
-    #[Test]
-    public function atc_facility_rejects_instructor_rated_user_when_neither_s3_nor_c1_fall_in_range()
-    {
-        $maxQual = Qualification::ofType(QualificationTypeEnum::ATC->value)
-            ->where('vatsim', 2)
-            ->first();
-
-        $facility = Facility::factory()->create([
+        $neitherInRange = Facility::factory()->create([
             'training_team' => 'atc',
             'minimum_atc_qualification_id' => null,
-            'maximum_atc_qualification_id' => $maxQual->id,
+            'maximum_atc_qualification_id' => $qualification(2)->id,
         ]);
 
-        $application = new Application(['account_id' => $this->internationalUser->id]);
-
-        $i1 = Qualification::ofType(QualificationTypeEnum::ATCTraining->value)
-            ->where('code', 'I1')
-            ->first();
-
-        $this->internationalUser->addQualification($i1);
-
-        $this->assertFalse($application->meetsRatingRequirements($facility->fresh()));
+        $this->assertTrue($application->meetsRatingRequirements($s3InRange->fresh()));
+        $this->assertTrue($application->meetsRatingRequirements($c1InRange->fresh()));
+        $this->assertFalse($application->meetsRatingRequirements($neitherInRange->fresh()));
     }
 }

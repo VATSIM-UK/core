@@ -21,7 +21,7 @@ use Tests\TestCase;
 class VisitingControllerInactivityCheckTest extends TestCase
 {
     #[Test]
-    public function it_removes_the_visiting_rights_of_an_eligible_controller(): void
+    public function it_removes_the_visiting_rights_of_an_eligible_controller_and_emails_the_reason(): void
     {
         $account = $this->makeVisitingController(now()->subYear());
         $this->recordRosterRemoval($account, now()->subMonths(7));
@@ -33,7 +33,20 @@ class VisitingControllerInactivityCheckTest extends TestCase
             'account_id' => $account->id,
             'reason' => VisitingControllerInactivity::REASON_SIX_MONTHS,
         ]);
-        Notification::assertSentTo($account, VisitingStatusRevoked::class);
+
+        Notification::assertSentTo($account, VisitingStatusRevoked::class, function (VisitingStatusRevoked $notification) use ($account) {
+            $mail = $notification->toMail($account);
+
+            $this->assertSame('VATSIM UK Visiting Status Removed', $mail->subject);
+            $this->assertStringContainsString(
+                'you have remained inactive on the UK controller roster for at least six consecutive months',
+                $mail->render()
+            );
+            $this->assertStringContainsString('Community Department', $mail->render());
+            $this->assertStringNotContainsString('Member Services', $mail->render());
+
+            return true;
+        });
     }
 
     #[Test]
@@ -56,34 +69,15 @@ class VisitingControllerInactivityCheckTest extends TestCase
     }
 
     #[Test]
-    public function it_leaves_ineligible_controllers_alone(): void
+    public function it_leaves_ineligible_controllers_accounts_without_a_visiting_state_and_excluded_visitors_alone(): void
     {
-        $account = $this->makeVisitingController(now()->subYear());
-        $this->recordRosterRemoval($account, now()->subMonths(2));
+        $recentlyRemoved = $this->makeVisitingController(now()->subYear());
+        $this->recordRosterRemoval($recentlyRemoved, now()->subMonths(2));
 
-        Artisan::call('visit-transfer:check-inactivity');
+        $divisionMember = Account::factory()->create();
+        $divisionMember->addState(State::findByCode('DIVISION'));
+        $this->recordRosterRemoval($divisionMember, now()->subMonths(7));
 
-        $this->assertTrue($account->fresh()->hasState('VISITING'));
-        $this->assertDatabaseMissing('visiting_removals', ['account_id' => $account->id]);
-        Notification::assertNotSentTo($account, VisitingStatusRevoked::class);
-    }
-
-    #[Test]
-    public function it_does_not_touch_accounts_without_a_visiting_state(): void
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-        $this->recordRosterRemoval($account, now()->subMonths(7));
-
-        Artisan::call('visit-transfer:check-inactivity');
-
-        $this->assertDatabaseMissing('visiting_removals', ['account_id' => $account->id]);
-        Notification::assertNotSentTo($account, VisitingStatusRevoked::class);
-    }
-
-    #[Test]
-    public function it_does_not_touch_excluded_visitors(): void
-    {
         $pilotVisitor = $this->makeVisitingController(now()->subYear(), 'pilot');
         $this->recordRosterRemoval($pilotVisitor, now()->subMonths(7));
 
@@ -104,34 +98,14 @@ class VisitingControllerInactivityCheckTest extends TestCase
 
         Artisan::call('visit-transfer:check-inactivity');
 
-        foreach ([$pilotVisitor, $withOpenApplication, $shanwickOnly] as $account) {
+        foreach ([$recentlyRemoved, $pilotVisitor, $withOpenApplication, $shanwickOnly] as $account) {
             $this->assertTrue($account->fresh()->hasState('VISITING'));
+        }
+
+        foreach ([$recentlyRemoved, $divisionMember, $pilotVisitor, $withOpenApplication, $shanwickOnly] as $account) {
             $this->assertDatabaseMissing('visiting_removals', ['account_id' => $account->id]);
             Notification::assertNotSentTo($account, VisitingStatusRevoked::class);
         }
-    }
-
-    #[Test]
-    public function it_sends_the_revocation_email_with_the_relevant_reason(): void
-    {
-        $account = $this->makeVisitingController(now()->subYear());
-        $this->recordRosterRemoval($account, now()->subMonths(7));
-
-        Artisan::call('visit-transfer:check-inactivity');
-
-        Notification::assertSentTo($account, VisitingStatusRevoked::class, function (VisitingStatusRevoked $notification) use ($account) {
-            $mail = $notification->toMail($account);
-
-            $this->assertSame('VATSIM UK Visiting Status Removed', $mail->subject);
-            $this->assertStringContainsString(
-                'you have remained inactive on the UK controller roster for at least six consecutive months',
-                $mail->render()
-            );
-            $this->assertStringContainsString('Community Department', $mail->render());
-            $this->assertStringNotContainsString('Member Services', $mail->render());
-
-            return true;
-        });
     }
 
     private function makeVisitingController(Carbon $visitingSince, string $team = 'atc'): Account

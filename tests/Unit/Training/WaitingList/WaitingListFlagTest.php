@@ -2,7 +2,6 @@
 
 namespace Tests\Unit\Training\WaitingList;
 
-use App\Models\Atc\PositionGroup;
 use App\Models\Mship\Account;
 use App\Models\Training\WaitingList;
 use App\Models\Training\WaitingList\WaitingListAccount;
@@ -21,8 +20,6 @@ class WaitingListFlagTest extends TestCase
 
     private WaitingListAccount $waitingListAccount;
 
-    private PositionGroup $positionGroup;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -34,9 +31,6 @@ class WaitingListFlagTest extends TestCase
         $this->waitingList = WaitingList::factory()->create();
         $this->waitingList->addFlag($this->flag);
         $this->waitingListAccount = $this->waitingList->addToWaitingList($this->privacc, $this->privacc);
-
-        $this->positionGroup = factory(PositionGroup::class)->create();
-
     }
 
     #[Test]
@@ -50,7 +44,7 @@ class WaitingListFlagTest extends TestCase
     }
 
     #[Test]
-    public function it_can_be_marked()
+    public function it_can_be_marked_and_un_marked()
     {
         $waitingListAccount = $this->waitingListAccount;
         $waitingListAccount->addFlag($this->flag);
@@ -59,29 +53,9 @@ class WaitingListFlagTest extends TestCase
 
         // gets the pivot and finds the marked value
         $this->assertTrue($waitingListAccount->flags()->first()->pivot->value);
-    }
-
-    #[Test]
-    public function it_can_be_un_marked()
-    {
-        $waitingListAccount = $this->waitingListAccount;
-        $waitingListAccount->addFlag($this->flag);
 
         $waitingListAccount->fresh()->unMarkFlag($this->flag);
 
-        // gets the pivot and finds the marked value
-        $this->assertFalse($waitingListAccount->flags()->first()->pivot->value);
-    }
-
-    #[Test]
-    public function it_cant_be_un_marked_when_already_un_marked()
-    {
-        $waitingListAccount = $this->waitingListAccount;
-        $waitingListAccount->addFlag($this->flag);
-
-        $waitingListAccount->fresh()->unMarkFlag($this->flag);
-
-        // gets the pivot and finds the marked value
         $this->assertFalse($waitingListAccount->flags()->first()->pivot->value);
     }
 

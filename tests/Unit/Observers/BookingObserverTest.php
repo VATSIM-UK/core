@@ -21,11 +21,32 @@ class BookingObserverTest extends TestCase
     }
 
     #[Test]
-    public function it_dispatches_when_a_booking_is_created(): void
+    public function it_dispatches_on_relevant_booking_lifecycle_changes(): void
     {
         Bus::fake();
 
-        Booking::factory()->create();
+        $booking = Booking::factory()->create(['vatsim_net_booking_id' => 77]);
+
+        Bus::assertDispatched(SyncToVatsimNet::class);
+
+        // Irrelevant field change
+        Bus::fake();
+
+        $booking->update(['vatsim_net_booking_id' => 42]);
+
+        Bus::assertNotDispatched(SyncToVatsimNet::class);
+
+        // Relevant field change
+        Bus::fake();
+
+        $booking->update(['starts_at' => Carbon::tomorrow()->setHour(15)]);
+
+        Bus::assertDispatched(SyncToVatsimNet::class);
+
+        // Deletion
+        Bus::fake();
+
+        $booking->delete();
 
         Bus::assertDispatched(SyncToVatsimNet::class);
     }
@@ -50,44 +71,5 @@ class BookingObserverTest extends TestCase
         Booking::factory()->forEvent()->create();
 
         Bus::assertNotDispatched(SyncToVatsimNet::class);
-    }
-
-    #[Test]
-    public function it_dispatches_when_a_relevant_field_changes(): void
-    {
-        Bus::fake();
-        $booking = Booking::factory()->create();
-
-        Bus::fake();
-
-        $booking->update(['starts_at' => Carbon::tomorrow()->setHour(15)]);
-
-        Bus::assertDispatched(SyncToVatsimNet::class);
-    }
-
-    #[Test]
-    public function it_does_not_dispatch_when_only_an_irrelevant_field_changes(): void
-    {
-        Bus::fake();
-        $booking = Booking::factory()->create();
-
-        Bus::fake();
-
-        $booking->update(['vatsim_net_booking_id' => 42]);
-
-        Bus::assertNotDispatched(SyncToVatsimNet::class);
-    }
-
-    #[Test]
-    public function it_dispatches_when_a_booking_is_deleted(): void
-    {
-        Bus::fake();
-        $booking = Booking::factory()->create(['vatsim_net_booking_id' => 77]);
-
-        Bus::fake();
-
-        $booking->delete();
-
-        Bus::assertDispatched(SyncToVatsimNet::class);
     }
 }

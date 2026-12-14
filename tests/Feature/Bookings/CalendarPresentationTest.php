@@ -35,10 +35,11 @@ class CalendarPresentationTest extends TestCase
     private const POSITION_ROW_MARKER = ':title="pos.callsign"';
 
     /** Enough to put one position row on the timeline; the type is irrelevant. */
+    private ?CtsMember $ctsMember = null;
+
     private function bookOnePosition(Carbon $date, string $callsign = 'EGKK_APP'): void
     {
-        $member = Account::factory()->create();
-        $ctsMember = CtsMember::factory()->forAccount($member)->create();
+        $ctsMember = $this->ctsMember ??= CtsMember::factory()->forAccount(Account::factory()->createQuietly())->create();
 
         CtsBooking::factory()->create([
             'position' => $callsign,
@@ -92,27 +93,6 @@ class CalendarPresentationTest extends TestCase
     }
 
     #[Test]
-    public function it_renders_the_events_row_before_any_position_row(): void
-    {
-        $date = Carbon::today();
-        $this->addEvent($date);
-        $this->bookOnePosition($date);
-
-        $html = Livewire::test(Calendar::class)->html();
-
-        $eventsRow = strpos($html, self::EVENTS_ROW_MARKER);
-        $positionRow = strpos($html, self::POSITION_ROW_MARKER);
-
-        $this->assertNotFalse($eventsRow, 'The events row must be rendered');
-        $this->assertNotFalse($positionRow, 'A position row must be rendered');
-        $this->assertLessThan(
-            $positionRow,
-            $eventsRow,
-            'The events row must come first: an event applies division-wide and has to be read before the position rows under it'
-        );
-    }
-
-    #[Test]
     public function the_events_row_stays_first_when_the_day_is_full_of_positions(): void
     {
         $date = Carbon::today();
@@ -158,12 +138,14 @@ class CalendarPresentationTest extends TestCase
     }
 
     #[Test]
-    public function booking_blocks_carry_a_type_icon_for_every_type_colour_cannot_separate(): void
+    public function blocks_legend_and_detail_modal_tell_booking_types_apart_without_colour(): void
     {
         $date = Carbon::today();
         $this->bookOnePosition($date);
 
-        $timeline = $this->timelineRegion(Livewire::test(Calendar::class)->html());
+        $html = Livewire::test(Calendar::class)->html();
+
+        $timeline = $this->timelineRegion($html);
 
         foreach (['ME', 'EX', 'GS'] as $type) {
             $this->assertStringContainsString(
@@ -172,15 +154,6 @@ class CalendarPresentationTest extends TestCase
                 sprintf('Booking blocks must carry an icon for the %s type, not colour alone', $type)
             );
         }
-    }
-
-    #[Test]
-    public function booking_blocks_state_their_type_for_assistive_technology(): void
-    {
-        $date = Carbon::today();
-        $this->bookOnePosition($date);
-
-        $timeline = $this->timelineRegion(Livewire::test(Calendar::class)->html());
 
         $this->assertStringContainsString(
             '<span class="sr-only" x-text="$bookingTypeLabel(booking.type)">',
@@ -188,15 +161,8 @@ class CalendarPresentationTest extends TestCase
             'A block whose type is shown only as an icon must still name that type for a screen reader'
         );
         $this->assertStringContainsString(':title="$bookingTypeLabel(booking.type)', $timeline);
-    }
 
-    #[Test]
-    public function the_footer_legend_names_every_booking_type(): void
-    {
-        $date = Carbon::today();
-        $this->bookOnePosition($date);
-
-        $footer = $this->footerRegion(Livewire::test(Calendar::class)->html());
+        $footer = $this->footerRegion($html);
 
         foreach (Calendar::TYPE_LEGEND as $code => $legend) {
             $this->assertStringContainsString(
@@ -210,10 +176,22 @@ class CalendarPresentationTest extends TestCase
                 sprintf('The legend must show the swatch colour used for %s bookings', $code)
             );
         }
+
+        $modal = $this->detailModalRegion($html);
+
+        $this->assertStringContainsString('<span x-text="$bookingTypeLabel(booking.type)">', $modal);
+
+        foreach (['ME', 'EX', 'GS'] as $type) {
+            $this->assertStringContainsString(
+                sprintf('x-if="booking.type === \'%s\'"', $type),
+                $modal,
+                sprintf('The detail modal must repeat the %s icon from the block that was clicked', $type)
+            );
+        }
     }
 
     #[Test]
-    public function the_legend_covers_every_type_the_repository_can_produce(): void
+    public function the_legend_matches_the_repository_types_heroicons_and_frontend_labels(): void
     {
         // Read rather than restated, so adding a type there and forgetting the
         // legend fails here instead of shipping an unexplained colour.
@@ -228,11 +206,7 @@ class CalendarPresentationTest extends TestCase
             array_values($missing),
             'Every booking type the calendar can show must have a legend entry: '.implode(', ', $missing)
         );
-    }
 
-    #[Test]
-    public function every_legend_icon_resolves_to_a_real_heroicon(): void
-    {
         foreach (Calendar::TYPE_LEGEND as $code => $legend) {
             if ($legend['icon'] === null) {
                 continue;
@@ -245,11 +219,7 @@ class CalendarPresentationTest extends TestCase
                 sprintf('The %s legend icon "%s" must exist in the heroicons set', $code, $legend['icon'])
             );
         }
-    }
 
-    #[Test]
-    public function the_frontend_type_labels_match_the_legend(): void
-    {
         // $bookingTypeLabel is defined in JavaScript, where no PHP test reaches it.
         $source = file_get_contents(resource_path('assets/js/bookings-calendar.js'));
 
@@ -273,21 +243,5 @@ class CalendarPresentationTest extends TestCase
             $labelled,
             'BOOKING_TYPE_LABELS must cover the same booking types as Calendar::TYPE_LEGEND'
         );
-    }
-
-    #[Test]
-    public function the_detail_modal_names_the_type_it_was_opened_for(): void
-    {
-        $modal = $this->detailModalRegion(Livewire::test(Calendar::class)->html());
-
-        $this->assertStringContainsString('<span x-text="$bookingTypeLabel(booking.type)">', $modal);
-
-        foreach (['ME', 'EX', 'GS'] as $type) {
-            $this->assertStringContainsString(
-                sprintf('x-if="booking.type === \'%s\'"', $type),
-                $modal,
-                sprintf('The detail modal must repeat the %s icon from the block that was clicked', $type)
-            );
-        }
     }
 }

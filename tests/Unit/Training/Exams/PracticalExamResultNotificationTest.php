@@ -69,20 +69,9 @@ class PracticalExamResultNotificationTest extends TestCase
 
         $this->assertStringContainsString('Excellent', $rendered);
         $this->assertStringNotContainsString('onclick', $rendered);
-    }
 
-    #[Test]
-    public function it_handles_failed_exam_result()
-    {
-        Notification::fake();
-
-        $studentAccount = Account::factory()->create(['email' => 'student@example.com']);
-        $examinerAccount = Account::factory()->create(['email' => 'examiner@example.com']);
-
-        $student = Member::factory()->create(['cid' => $studentAccount->id]);
-        $examiner = Member::factory()->create(['cid' => $examinerAccount->id]);
-
-        $examBooking = ExamBooking::factory()->create([
+        // A failed result on another exam type uses that exam in the subject.
+        $failedBooking = ExamBooking::factory()->create([
             'student_id' => $student->id,
             'exam' => 'APP',
             'position_1' => 'EGLL_APP',
@@ -90,13 +79,13 @@ class PracticalExamResultNotificationTest extends TestCase
             'finished' => ExamBooking::FINISHED_FLAG,
         ]);
 
-        $examBooking->examiners()->create([
-            'examid' => $examBooking->id,
+        $failedBooking->examiners()->create([
+            'examid' => $failedBooking->id,
             'senior' => $examiner->id,
         ]);
 
-        $practicalResult = PracticalResult::factory()->create([
-            'examid' => $examBooking->id,
+        $failedResult = PracticalResult::factory()->create([
+            'examid' => $failedBooking->id,
             'student_id' => $student->id,
             'exam' => 'APP',
             'result' => PracticalResult::FAILED,
@@ -104,10 +93,8 @@ class PracticalExamResultNotificationTest extends TestCase
             'date' => now(),
         ]);
 
-        // Send notification
-        $studentAccount->notify(new PracticalExamResultNotification($practicalResult));
+        $studentAccount->notify(new PracticalExamResultNotification($failedResult));
 
-        // Assert notification was sent with correct subject
         Notification::assertSentTo(
             $studentAccount,
             PracticalExamResultNotification::class,

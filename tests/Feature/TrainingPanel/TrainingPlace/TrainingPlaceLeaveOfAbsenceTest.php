@@ -12,7 +12,6 @@ use App\Models\Training\TrainingPlace\TrainingPlaceLeaveOfAbsence;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -20,8 +19,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class TrainingPlaceLeaveOfAbsenceTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     private TrainingPlace $trainingPlace;
 
     protected function setUp(): void
@@ -38,26 +35,11 @@ class TrainingPlaceLeaveOfAbsenceTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_renders_the_table_for_authorised_user()
-    {
-        Livewire::test(LeaveOfAbsencesTable::class, ['trainingPlace' => $this->trainingPlace])
-            ->assertStatus(200)
-            ->assertSee('Leaves of Absence');
-    }
-
-    #[Test]
-    public function it_shows_create_action_when_user_has_create_permission()
-    {
-        $this->panelUser->givePermissionTo('training.training-places.loas.create.*');
-
-        Livewire::test(LeaveOfAbsencesTable::class, ['trainingPlace' => $this->trainingPlace])
-            ->assertTableActionVisible('create');
-    }
-
-    #[Test]
     public function it_hides_create_action_when_user_lacks_create_permission()
     {
         Livewire::test(LeaveOfAbsencesTable::class, ['trainingPlace' => $this->trainingPlace])
+            ->assertSuccessful()
+            ->assertSee('Leaves of Absence')
             ->assertTableActionHidden('create');
     }
 
@@ -67,6 +49,7 @@ class TrainingPlaceLeaveOfAbsenceTest extends BaseTrainingPanelTestCase
         $this->panelUser->givePermissionTo('training.training-places.loas.create.*');
 
         Livewire::test(LeaveOfAbsencesTable::class, ['trainingPlace' => $this->trainingPlace])
+            ->assertTableActionVisible('create')
             ->callTableAction('create', data: [
                 'begins_at' => Carbon::today()->toDateString(),
                 'ends_at' => Carbon::today()->addDays(9)->toDateString(),
@@ -100,20 +83,6 @@ class TrainingPlaceLeaveOfAbsenceTest extends BaseTrainingPanelTestCase
         $this->assertDatabaseMissing('training_place_leave_of_absences', [
             'reason' => 'This should be blocked.',
         ]);
-    }
-
-    #[Test]
-    public function it_shows_end_early_action_for_active_loa_with_permission()
-    {
-        $this->panelUser->givePermissionTo('training.training-places.loas.end-early.*');
-
-        $loa = $this->createLoa([
-            'begins_at' => now()->subDay(),
-            'ends_at' => now()->addDays(5)->endOfDay(),
-        ]);
-
-        Livewire::test(LeaveOfAbsencesTable::class, ['trainingPlace' => $this->trainingPlace])
-            ->assertTableActionVisible('end_loa_early', $loa);
     }
 
     #[Test]
@@ -153,6 +122,7 @@ class TrainingPlaceLeaveOfAbsenceTest extends BaseTrainingPanelTestCase
         ]);
 
         Livewire::test(LeaveOfAbsencesTable::class, ['trainingPlace' => $this->trainingPlace])
+            ->assertTableActionVisible('end_loa_early', $loa)
             ->callTableAction('end_loa_early', $loa, data: [
                 'reason' => 'Student resumed training early.',
             ])

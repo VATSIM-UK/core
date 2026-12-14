@@ -54,35 +54,27 @@ class TrainingPlaceOfferedNotificationTest extends TestCase
     }
 
     #[Test]
-    public function it_sends_via_mail_channel(): void
+    public function it_generates_the_offer_mail_message(): void
     {
+        // it sends via mail channel
         $notification = new TrainingPlaceOffered($this->offer);
         $channels = $notification->via($this->account);
 
         $this->assertContains('mail', $channels);
-    }
 
-    #[Test]
-    public function it_generates_mail_message_with_correct_subject(): void
-    {
+        // it generates mail message with correct subject
         $notification = new TrainingPlaceOffered($this->offer);
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals('UK Training Place Offer', $mailMessage->subject);
-    }
 
-    #[Test]
-    public function it_generates_mail_message_with_correct_view(): void
-    {
+        // it generates mail message with correct view
         $notification = new TrainingPlaceOffered($this->offer);
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals('emails.training.training_place_offer', $mailMessage->view);
-    }
 
-    #[Test]
-    public function it_generates_mail_message_with_correct_view_data_keys(): void
-    {
+        // it generates mail message with correct view data keys
         $notification = new TrainingPlaceOffered($this->offer);
         $mailMessage = $notification->toMail($this->account);
 
@@ -92,22 +84,16 @@ class TrainingPlaceOfferedNotificationTest extends TestCase
         $this->assertArrayHasKey('position', $mailMessage->viewData);
         $this->assertArrayHasKey('accept_url', $mailMessage->viewData);
         $this->assertArrayHasKey('decline_url', $mailMessage->viewData);
-    }
 
-    #[Test]
-    public function it_includes_accept_url_in_view_data(): void
-    {
+        // it includes accept url in view data
         $notification = new TrainingPlaceOffered($this->offer);
 
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertStringContainsString($this->offer->token, $mailMessage->viewData['accept_url']);
         $this->assertStringContainsString('accept', $mailMessage->viewData['accept_url']);
-    }
 
-    #[Test]
-    public function it_includes_decline_url_in_view_data(): void
-    {
+        // it includes decline url in view data
         $notification = new TrainingPlaceOffered($this->offer);
 
         $mailMessage = $notification->toMail($this->account);

@@ -3,12 +3,10 @@
 namespace Tests\Unit\Admin\ATCTraining;
 
 use App\Models\Atc\PositionGroup;
-use App\Models\Cts\Member;
 use App\Models\Cts\PracticalResult;
 use App\Models\Cts\Session;
 use App\Models\Mship\Account;
 use App\Models\Mship\Account\Endorsement;
-use App\Models\Training\Mentoring\MentorTrainingPosition;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
 use App\Models\Training\WaitingList\RemovalReason;
@@ -31,155 +29,44 @@ class ATCTrainingStatsTest extends TestCase
         $this->endDate = Carbon::parse('2026-04-01');
     }
 
-    // completedMentoringSessionsByTG
     #[Test]
-    public function it_groups_sessions_by_tg_via_callsign_mapping()
+    public function it_counts_completed_mentoring_sessions_by_tg()
     {
         TrainingPosition::factory()->create([
             'category' => 'S2 Training',
-            'cts_positions' => ['EGKK_TWR'],
+            'cts_positions' => ['EGKK_TWR', 'EGBB_TWR'],
         ]);
         TrainingPosition::factory()->create([
             'category' => 'S3 Training',
             'cts_positions' => ['EGLL_N_APP'],
         ]);
 
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-01',
-        ]);
-        Session::factory()->accepted()->create([
-            'position' => 'EGLL_N_APP',
-            'taken_date' => '2026-02-15',
-        ]);
+        // Multiple sessions on the same position aggregate into one TG.
+        foreach (['2026-01-10', '2026-02-14', '2026-03-20'] as $takenDate) {
+            Session::factory()->accepted()->create(['position' => 'EGKK_TWR', 'taken_date' => $takenDate]);
+        }
+        // Multiple positions are grouped under the same TG.
+        Session::factory()->accepted()->create(['position' => 'EGBB_TWR', 'taken_date' => '2026-02-14']);
+        Session::factory()->accepted()->create(['position' => 'EGLL_N_APP', 'taken_date' => '2026-02-15']);
 
-        $result = ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate);
-
-        $this->assertCount(3, $result);
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'S3 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 2], $result);
-    }
-
-    #[Test]
-    public function it_aggregates_multiple_sessions_on_same_position_into_one_tg()
-    {
-        TrainingPosition::factory()->create([
-            'category' => 'S2 Training',
-            'cts_positions' => ['EGKK_TWR'],
-        ]);
-
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-01-10',
-        ]);
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-14',
-        ]);
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-03-20',
-        ]);
-
-        $result = ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 3], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 3], $result);
-    }
-
-    #[Test]
-    public function it_groups_multiple_positions_under_same_tg()
-    {
-        TrainingPosition::factory()->create([
-            'category' => 'S2 Training',
-            'cts_positions' => ['EGKK_TWR', 'EGBB_TWR'],
-        ]);
-
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-01-10',
-        ]);
-        Session::factory()->accepted()->create([
-            'position' => 'EGBB_TWR',
-            'taken_date' => '2026-02-14',
-        ]);
-
-        $result = ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 2], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 2], $result);
-    }
-
-    #[Test]
-    public function it_excludes_cancelled_sessions()
-    {
-        TrainingPosition::factory()->create([
-            'category' => 'S2 Training',
-            'cts_positions' => ['EGKK_TWR'],
-        ]);
-
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-01-10',
-        ]);
+        // Excluded: cancelled, no-show, outside the date range.
         Session::factory()->accepted()->create([
             'position' => 'EGKK_TWR',
             'taken_date' => '2026-02-14',
             'cancelled_datetime' => '2026-02-10 12:00:00',
         ]);
+        Session::factory()->accepted()->create(['position' => 'EGKK_TWR', 'taken_date' => '2026-02-14', 'noShow' => 1]);
+        Session::factory()->accepted()->create(['position' => 'EGKK_TWR', 'taken_date' => '2026-05-01']);
+        // Excluded: pilot training sessions live in the same CTS table, booked against pilot callsigns.
+        Session::factory()->accepted()->create(['position' => 'P1_PPL(A)', 'taken_date' => '2026-02-01']);
+        // Excluded: mentoring on a position that is not one of our training positions.
+        Session::factory()->accepted()->create(['position' => 'EGLL_APP', 'taken_date' => '2026-02-01']);
 
-        $result = ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
-    }
-
-    #[Test]
-    public function it_excludes_no_show_sessions()
-    {
-        TrainingPosition::factory()->create([
-            'category' => 'S2 Training',
-            'cts_positions' => ['EGKK_TWR'],
-        ]);
-
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-01-10',
-        ]);
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-14',
-            'noShow' => 1,
-        ]);
-
-        $result = ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
-    }
-
-    #[Test]
-    public function it_only_counts_sessions_within_date_range()
-    {
-        TrainingPosition::factory()->create([
-            'category' => 'S2 Training',
-            'cts_positions' => ['EGKK_TWR'],
-        ]);
-
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-01-10',
-        ]);
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-05-01',
-        ]);
-
-        $result = ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
+        $this->assertSame([
+            ['name' => 'S2 Training', 'value' => 4],
+            ['name' => 'S3 Training', 'value' => 1],
+            ['name' => 'Total', 'value' => 5],
+        ], ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate));
     }
 
     #[Test]
@@ -192,701 +79,180 @@ class ATCTrainingStatsTest extends TestCase
     }
 
     #[Test]
-    public function it_excludes_sessions_that_are_not_our_atc_training()
+    public function it_counts_exams_conducted_and_passed_by_tg()
     {
-        TrainingPosition::factory()->create([
-            'category' => 'S2 Training',
-            'cts_positions' => ['EGKK_TWR'],
+        $createResult = fn (string $exam, string $result, string $date = '2026-02-01') => PracticalResult::factory()->create([
+            'exam' => $exam,
+            'result' => $result,
+            'date' => $date,
         ]);
 
-        Session::factory()->accepted()->create([
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-01',
-        ]);
-        // Pilot training sessions live in the same CTS table, booked against pilot callsigns.
-        Session::factory()->accepted()->create([
-            'position' => 'P1_PPL(A)',
-            'taken_date' => '2026-02-01',
-        ]);
-        // Mentoring on a position that is not one of our training positions.
-        Session::factory()->accepted()->create([
-            'position' => 'EGLL_APP',
-            'taken_date' => '2026-02-01',
-        ]);
-
-        $result = ATCTrainingStats::completedMentoringSessionsByTG($this->startDate, $this->endDate);
-
-        $this->assertSame([
-            ['name' => 'S2 Training', 'value' => 1],
-            ['name' => 'Total', 'value' => 1],
-        ], $result);
-    }
-
-    // examsConductedByTG
-
-    #[Test]
-    public function it_maps_exam_types_to_correct_tgs()
-    {
-        PracticalResult::factory()->create([
-            'exam' => 'OBS',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'APP',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'CTR',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-
-        $result = ATCTrainingStats::examsConductedByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'OBS to S1 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'S3 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'C1 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 4], $result);
-    }
-
-    #[Test]
-    public function it_aggregates_multiple_passes_of_same_exam_type()
-    {
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-01-10',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-02-14',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-03-20',
-        ]);
-
-        $result = ATCTrainingStats::examsConductedByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 3], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 3], $result);
-    }
-
-    #[Test]
-    public function it_counts_all_exams_regardless_of_result()
-    {
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'F',
-            'date' => '2026-02-01',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'APP',
-            'result' => 'S',
-            'date' => '2026-02-01',
-        ]);
-
-        $result = ATCTrainingStats::examsConductedByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 2], $result);
-        $this->assertContains(['name' => 'S3 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 3], $result);
-    }
-
-    #[Test]
-    public function it_excludes_pilot_exams()
-    {
-        foreach (['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as $exam) {
-            PracticalResult::factory()->create([
-                'exam' => $exam,
-                'result' => 'P',
-                'date' => '2026-02-01',
-            ]);
-        }
-
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-
-        $result = ATCTrainingStats::examsConductedByTG($this->startDate, $this->endDate);
-
-        $this->assertSame([
-            ['name' => 'S2 Training', 'value' => 1],
-            ['name' => 'Total', 'value' => 1],
-        ], $result);
-    }
-
-    #[Test]
-    public function it_only_counts_exams_within_date_range()
-    {
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-05-01',
-        ]);
-
-        $result = ATCTrainingStats::examsConductedByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
-    }
-
-    #[Test]
-    public function it_never_reports_legacy_or_unmapped_exam_codes_as_rows()
-    {
-        foreach (['S3', 'C1', 'C3'] as $legacyExam) {
-            PracticalResult::factory()->create([
-                'exam' => $legacyExam,
-                'result' => 'P',
-                'date' => '2026-02-01',
-            ]);
-        }
-
-        $result = ATCTrainingStats::examsConductedByTG($this->startDate, $this->endDate);
-
-        $this->assertSame([
-            ['name' => 'Total', 'value' => 0],
-        ], $result);
-    }
-
-    // examPassesByTG
-
-    #[Test]
-    public function it_maps_exam_passes_to_correct_tgs()
-    {
+        // Each ATC exam type maps to its TG.
         foreach (['OBS', 'TWR', 'APP', 'CTR'] as $exam) {
-            PracticalResult::factory()->create([
-                'exam' => $exam,
-                'result' => 'P',
-                'date' => '2026-02-01',
-            ]);
+            $createResult($exam, 'P');
         }
-
-        $result = ATCTrainingStats::examPassesByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'OBS to S1 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'S3 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'C1 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 4], $result);
-    }
-
-    #[Test]
-    public function it_only_counts_passes()
-    {
-        foreach (['F', 'N'] as $failedResult) {
-            PracticalResult::factory()->create([
-                'exam' => 'TWR',
-                'result' => $failedResult,
-                'date' => '2026-02-01',
-            ]);
-        }
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-        // Partial passes are a pilot exam result and must not count for ATC.
-        PracticalResult::factory()->create([
-            'exam' => 'APP',
-            'result' => 'S',
-            'date' => '2026-02-01',
-        ]);
-
-        $result = ATCTrainingStats::examPassesByTG($this->startDate, $this->endDate);
-
-        $this->assertSame([
-            ['name' => 'S2 Training', 'value' => 1],
-            ['name' => 'Total', 'value' => 1],
-        ], $result);
-    }
-
-    #[Test]
-    public function it_only_counts_exam_passes_within_date_range()
-    {
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-02-01',
-        ]);
-        PracticalResult::factory()->create([
-            'exam' => 'TWR',
-            'result' => 'P',
-            'date' => '2026-05-01',
-        ]);
-
-        $result = ATCTrainingStats::examPassesByTG($this->startDate, $this->endDate);
-
-        $this->assertSame([
-            ['name' => 'S2 Training', 'value' => 1],
-            ['name' => 'Total', 'value' => 1],
-        ], $result);
-    }
-
-    #[Test]
-    public function it_excludes_exams_that_are_not_our_atc_training()
-    {
+        // Multiple passes of the same exam type aggregate.
+        $createResult('TWR', 'P', '2026-01-10');
+        $createResult('TWR', 'P', '2026-03-20');
+        // Fails and partial passes are conducted but not passed (partial passes are a pilot result).
+        $createResult('TWR', 'F');
+        $createResult('TWR', 'N');
+        $createResult('APP', 'S');
+        // Excluded: pilot exams, legacy/unmapped exam codes, outside the date range.
         foreach (['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9', 'S3', 'C1', 'C3'] as $exam) {
-            PracticalResult::factory()->create([
-                'exam' => $exam,
-                'result' => 'P',
-                'date' => '2026-02-01',
-            ]);
+            $createResult($exam, 'P');
         }
-
-        $result = ATCTrainingStats::examPassesByTG($this->startDate, $this->endDate);
+        $createResult('TWR', 'P', '2026-05-01');
 
         $this->assertSame([
-            ['name' => 'Total', 'value' => 0],
-        ], $result);
-    }
+            ['name' => 'C1 Training', 'value' => 1],
+            ['name' => 'OBS to S1 Training', 'value' => 1],
+            ['name' => 'S2 Training', 'value' => 5],
+            ['name' => 'S3 Training', 'value' => 2],
+            ['name' => 'Total', 'value' => 9],
+        ], ATCTrainingStats::examsConductedByTG($this->startDate, $this->endDate));
 
-    // heathrowEndorsementsIssued
+        $this->assertSame([
+            ['name' => 'C1 Training', 'value' => 1],
+            ['name' => 'OBS to S1 Training', 'value' => 1],
+            ['name' => 'S2 Training', 'value' => 3],
+            ['name' => 'S3 Training', 'value' => 1],
+            ['name' => 'Total', 'value' => 6],
+        ], ATCTrainingStats::examPassesByTG($this->startDate, $this->endDate));
+    }
 
     #[Test]
     public function it_counts_heathrow_endorsements_by_type()
     {
-        $account = Account::factory()->create();
+        $account1 = Account::factory()->createQuietly();
+        $account2 = Account::factory()->createQuietly();
         $twr = PositionGroup::factory()->create(['name' => 'Heathrow (TWR)']);
         $app = PositionGroup::factory()->create(['name' => 'Heathrow (APP)']);
         $gnd = PositionGroup::factory()->create(['name' => 'Heathrow (GND)']);
         $military = PositionGroup::factory()->create(['name' => 'Military (TWR)']);
 
-        Endorsement::factory()->create([
+        $endorse = fn (Account $account, PositionGroup $group, string $createdAt) => Endorsement::factory()->createQuietly([
             'account_id' => $account->id,
             'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $twr->id,
-            'created_at' => '2026-02-01',
-        ]);
-        Endorsement::factory()->create([
-            'account_id' => $account->id,
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $app->id,
-            'created_at' => '2026-02-01',
-        ]);
-        Endorsement::factory()->create([
-            'account_id' => $account->id,
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $gnd->id,
-            'created_at' => '2026-02-01',
-        ]);
-        Endorsement::factory()->create([
-            'account_id' => $account->id,
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $military->id,
-            'created_at' => '2026-02-01',
+            'endorsable_id' => $group->id,
+            'created_at' => $createdAt,
         ]);
 
-        $result = ATCTrainingStats::heathrowEndorsementsIssued($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'Heathrow (TWR)', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Heathrow (APP)', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Heathrow (GND)', 'value' => 1], $result);
-        $this->assertNotContains(['name' => 'Military (TWR)', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 3], $result);
-    }
-
-    #[Test]
-    public function it_counts_multiple_issuances_of_same_type()
-    {
-        $account1 = Account::factory()->create();
-        $account2 = Account::factory()->create();
-        $twr = PositionGroup::factory()->create(['name' => 'Heathrow (TWR)']);
-
-        Endorsement::factory()->create([
-            'account_id' => $account1->id,
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $twr->id,
-            'created_at' => '2026-02-01',
-        ]);
-        Endorsement::factory()->create([
-            'account_id' => $account2->id,
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $twr->id,
-            'created_at' => '2026-02-15',
-        ]);
+        // Multiple issuances of the same type are counted.
+        $endorse($account1, $twr, '2026-02-01');
+        $endorse($account2, $twr, '2026-02-15');
+        $endorse($account1, $app, '2026-02-01');
+        $endorse($account1, $gnd, '2026-02-01');
+        // Excluded: not a Heathrow endorsement, outside the date range.
+        $endorse($account1, $military, '2026-02-01');
+        $endorse($account2, $app, '2026-05-01');
 
         $result = ATCTrainingStats::heathrowEndorsementsIssued($this->startDate, $this->endDate);
 
         $this->assertContains(['name' => 'Heathrow (TWR)', 'value' => 2], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 2], $result);
-    }
+        $this->assertContains(['name' => 'Heathrow (APP)', 'value' => 1], $result);
+        $this->assertContains(['name' => 'Heathrow (GND)', 'value' => 1], $result);
+        $this->assertNotContains(['name' => 'Military (TWR)', 'value' => 1], $result);
+        $this->assertContains(['name' => 'Total', 'value' => 4], $result);
 
-    #[Test]
-    public function it_only_counts_endorsements_within_date_range()
-    {
-        $account = Account::factory()->create();
-        $twr = PositionGroup::factory()->create(['name' => 'Heathrow (TWR)']);
-
-        Endorsement::factory()->create([
-            'account_id' => $account->id,
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $twr->id,
-            'created_at' => '2026-05-01',
-        ]);
-
-        $result = ATCTrainingStats::heathrowEndorsementsIssued($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'Total', 'value' => 0], $result);
-    }
-
-    #[Test]
-    public function it_returns_total_only_when_no_heathrow_endorsements_exist()
-    {
-        PositionGroup::factory()->create(['name' => 'Military (TWR)']);
-
-        $result = ATCTrainingStats::heathrowEndorsementsIssued($this->startDate, $this->endDate);
+        // Only the total is returned when no Heathrow endorsements were issued in the range.
+        $result = ATCTrainingStats::heathrowEndorsementsIssued(Carbon::parse('2025-01-01'), Carbon::parse('2025-04-01'));
 
         $this->assertCount(1, $result);
         $this->assertContains(['name' => 'Total', 'value' => 0], $result);
     }
-
-    // atcWaitingListCounts
 
     #[Test]
     public function it_counts_active_members_on_each_atc_waiting_list()
     {
         $listA = WaitingList::factory()->create(['name' => 'ATC List A', 'department' => 'atc']);
         $listB = WaitingList::factory()->create(['name' => 'ATC List B', 'department' => 'atc']);
+        WaitingList::factory()->create(['name' => 'Pilot List', 'department' => 'pilot']);
 
         $acc1 = Account::factory()->create();
         $acc2 = Account::factory()->create();
         $acc3 = Account::factory()->create();
+        $removed = Account::factory()->create();
 
         $listA->addToWaitingList($acc1, $this->privacc);
         $listA->addToWaitingList($acc2, $this->privacc);
+        $listA->addToWaitingList($removed, $this->privacc);
         $listB->addToWaitingList($acc3, $this->privacc);
+
+        // Removed members are excluded.
+        $listA->waitingListAccounts()->where('account_id', $removed->id)->first()->delete();
 
         $result = ATCTrainingStats::atcWaitingListCounts();
 
         $this->assertContains(['name' => 'ATC List A', 'value' => 2], $result);
         $this->assertContains(['name' => 'ATC List B', 'value' => 1], $result);
         $this->assertContains(['name' => 'Total', 'value' => 3], $result);
+        // Pilot waiting lists are excluded.
+        $this->assertNotContains('Pilot List', array_column($result, 'name'));
     }
 
     #[Test]
-    public function it_excludes_pilot_waiting_lists()
-    {
-        WaitingList::factory()->create(['name' => 'ATC List', 'department' => 'atc']);
-        WaitingList::factory()->create(['name' => 'Pilot List', 'department' => 'pilot']);
-
-        $result = ATCTrainingStats::atcWaitingListCounts();
-
-        $names = array_column($result, 'name');
-        $this->assertContains('ATC List', $names);
-        $this->assertNotContains('Pilot List', $names);
-    }
-
-    #[Test]
-    public function it_excludes_removed_members()
-    {
-        $list = WaitingList::factory()->create(['name' => 'ATC List', 'department' => 'atc']);
-        $acc1 = Account::factory()->create();
-        $acc2 = Account::factory()->create();
-
-        $list->addToWaitingList($acc1, $this->privacc);
-        $list->addToWaitingList($acc2, $this->privacc);
-
-        $wla = $list->waitingListAccounts()->where('account_id', $acc2->id)->first();
-        $wla->delete();
-
-        $result = ATCTrainingStats::atcWaitingListCounts();
-
-        $this->assertContains(['name' => 'ATC List', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
-    }
-
-    // atcWaitingListRemovals
-
-    #[Test]
-    public function it_counts_inactivity_removals_per_list()
+    public function it_counts_inactivity_removals_per_atc_list()
     {
         $listA = WaitingList::factory()->create(['name' => 'ATC List A', 'department' => 'atc']);
         $listB = WaitingList::factory()->create(['name' => 'ATC List B', 'department' => 'atc']);
-        $acc1 = Account::factory()->create();
-        $acc2 = Account::factory()->create();
-        $acc3 = Account::factory()->create();
+        $pilotList = WaitingList::factory()->create(['name' => 'Pilot List', 'department' => 'pilot']);
+        $accounts = Account::factory()->count(6)->createQuietly();
 
-        $now = now();
-
-        DB::table('training_waiting_list_account')->insert([
-            ['list_id' => $listA->id, 'account_id' => $acc1->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => $now, 'created_at' => '2026-01-01', 'updated_at' => $now],
-            ['list_id' => $listA->id, 'account_id' => $acc2->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => $now, 'created_at' => '2026-01-01', 'updated_at' => $now],
-            ['list_id' => $listB->id, 'account_id' => $acc3->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => $now, 'created_at' => '2026-01-01', 'updated_at' => $now],
-        ]);
-
-        $result = ATCTrainingStats::atcWaitingListRemovals(Carbon::parse('2026-01-01'), Carbon::parse('2026-12-31'));
-
-        $this->assertContains(['name' => 'ATC List A', 'value' => 2], $result, 'Result: '.json_encode($result));
-        $this->assertContains(['name' => 'ATC List B', 'value' => 1], $result, 'Result: '.json_encode($result));
-    }
-
-    #[Test]
-    public function it_excludes_other_removal_types()
-    {
-        $listA = WaitingList::factory()->create(['name' => 'ATC List', 'department' => 'atc']);
-        $acc1 = Account::factory()->create();
-        $acc2 = Account::factory()->create();
-
-        $now = now();
+        $removal = fn (WaitingList $list, Account $account, RemovalReason $reason, string $deletedAt) => [
+            'list_id' => $list->id,
+            'account_id' => $account->id,
+            'removal_type' => $reason->value,
+            'deleted_at' => $deletedAt,
+            'created_at' => '2026-01-01',
+            'updated_at' => $deletedAt,
+        ];
 
         DB::table('training_waiting_list_account')->insert([
-            ['list_id' => $listA->id, 'account_id' => $acc1->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => $now, 'created_at' => '2026-01-01', 'updated_at' => $now],
-            ['list_id' => $listA->id, 'account_id' => $acc2->id, 'removal_type' => RemovalReason::FailedRetention->value, 'deleted_at' => $now, 'created_at' => '2026-01-01', 'updated_at' => $now],
-        ]);
-
-        $result = ATCTrainingStats::atcWaitingListRemovals(Carbon::parse('2026-01-01'), Carbon::parse('2026-12-31'));
-
-        $this->assertContains(['name' => 'ATC List', 'value' => 1], $result, 'Result: '.json_encode($result));
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result, 'Result: '.json_encode($result));
-    }
-
-    #[Test]
-    public function it_only_counts_removals_within_date_range()
-    {
-        $list = WaitingList::factory()->create(['name' => 'ATC List', 'department' => 'atc']);
-        $acc1 = Account::factory()->create();
-        $acc2 = Account::factory()->create();
-
-        DB::table('training_waiting_list_account')->insert([
-            ['list_id' => $list->id, 'account_id' => $acc1->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => '2026-02-01', 'created_at' => '2026-01-01', 'updated_at' => '2026-02-01'],
-            ['list_id' => $list->id, 'account_id' => $acc2->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => '2026-06-01', 'created_at' => '2026-01-01', 'updated_at' => '2026-06-01'],
+            $removal($listA, $accounts[0], RemovalReason::Inactivity, '2026-02-01'),
+            $removal($listA, $accounts[1], RemovalReason::Inactivity, '2026-02-01'),
+            $removal($listB, $accounts[2], RemovalReason::Inactivity, '2026-02-01'),
+            // Excluded: other removal types, outside the date range, pilot lists.
+            $removal($listA, $accounts[3], RemovalReason::FailedRetention, '2026-02-01'),
+            $removal($listA, $accounts[4], RemovalReason::Inactivity, '2026-06-01'),
+            $removal($pilotList, $accounts[5], RemovalReason::Inactivity, '2026-02-15'),
         ]);
 
         $result = ATCTrainingStats::atcWaitingListRemovals(Carbon::parse('2026-01-01'), Carbon::parse('2026-04-01'));
 
-        $this->assertContains(['name' => 'ATC List', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
+        $this->assertContains(['name' => 'ATC List A', 'value' => 2], $result, 'Result: '.json_encode($result));
+        $this->assertContains(['name' => 'ATC List B', 'value' => 1], $result, 'Result: '.json_encode($result));
+        $this->assertContains(['name' => 'Total', 'value' => 3], $result, 'Result: '.json_encode($result));
+        $this->assertNotContains('Pilot List', array_column($result, 'name'));
     }
 
     #[Test]
-    public function it_excludes_pilot_list_removals()
+    public function it_counts_distinct_mentors_per_tg()
     {
-        $atcList = WaitingList::factory()->create(['name' => 'ATC List', 'department' => 'atc']);
-        $pilotList = WaitingList::factory()->create(['name' => 'Pilot List', 'department' => 'pilot']);
-        $acc1 = Account::factory()->create();
-        $acc2 = Account::factory()->create();
+        TrainingPosition::factory()->create(['category' => 'S2 Training', 'cts_positions' => ['EGKK_TWR']]);
+        TrainingPosition::factory()->create(['category' => 'S3 Training', 'cts_positions' => ['EGLL_N_APP']]);
 
-        DB::table('training_waiting_list_account')->insert([
-            ['list_id' => $atcList->id, 'account_id' => $acc1->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => '2026-02-01', 'created_at' => '2026-01-01', 'updated_at' => '2026-02-01'],
-            ['list_id' => $pilotList->id, 'account_id' => $acc2->id, 'removal_type' => RemovalReason::Inactivity->value, 'deleted_at' => '2026-02-15', 'created_at' => '2026-01-01', 'updated_at' => '2026-02-15'],
-        ]);
+        // Mentor 100001 is counted once per TG despite multiple sessions, and in both TGs.
+        foreach (['2026-01-10', '2026-02-14', '2026-03-20'] as $takenDate) {
+            Session::factory()->accepted()->create(['mentor_id' => 100001, 'position' => 'EGKK_TWR', 'taken_date' => $takenDate]);
+        }
+        Session::factory()->accepted()->create(['mentor_id' => 100001, 'position' => 'EGLL_N_APP', 'taken_date' => '2026-02-15']);
+        Session::factory()->accepted()->create(['mentor_id' => 100002, 'position' => 'EGLL_N_APP', 'taken_date' => '2026-02-15']);
 
-        $result = ATCTrainingStats::atcWaitingListRemovals(Carbon::parse('2026-01-01'), Carbon::parse('2026-12-31'));
-
-        $names = array_column($result, 'name');
-        $this->assertContains('ATC List', $names);
-        $this->assertNotContains('Pilot List', $names);
-    }
-
-    // mentorsByTG
-
-    #[Test]
-    public function it_counts_mentors_who_mentored_per_tg()
-    {
-        $account1 = Account::factory()->create(['id' => 100001]);
-        $account2 = Account::factory()->create(['id' => 100002]);
-        Member::factory()->create(['id' => 100001, 'cid' => 100001]);
-        Member::factory()->create(['id' => 100002, 'cid' => 100002]);
-
-        $tpS2 = TrainingPosition::factory()->create(['category' => 'S2 Training', 'cts_positions' => ['EGKK_TWR']]);
-        $tpS3 = TrainingPosition::factory()->create(['category' => 'S3 Training', 'cts_positions' => ['EGLL_N_APP']]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $account1->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tpS2->id,
-            'created_by' => $account1->id,
-        ]);
-        MentorTrainingPosition::create([
-            'account_id' => $account2->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tpS3->id,
-            'created_by' => $account2->id,
-        ]);
-
+        // Excluded: sessions outside the date range, cancelled and no-show sessions.
+        Session::factory()->accepted()->create(['mentor_id' => 100003, 'position' => 'EGKK_TWR', 'taken_date' => '2026-05-01']);
         Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-01',
-        ]);
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100002,
-            'position' => 'EGLL_N_APP',
-            'taken_date' => '2026-02-15',
-        ]);
-
-        $result = ATCTrainingStats::mentorsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'S3 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 2], $result);
-    }
-
-    #[Test]
-    public function it_counts_mentor_once_even_with_multiple_sessions_in_same_tg()
-    {
-        $account = Account::factory()->create(['id' => 100001]);
-        Member::factory()->create(['id' => 100001, 'cid' => 100001]);
-
-        $tp = TrainingPosition::factory()->create(['category' => 'S2 Training', 'cts_positions' => ['EGKK_TWR']]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $account->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tp->id,
-            'created_by' => $account->id,
-        ]);
-
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-01-10',
-        ]);
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-14',
-        ]);
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-03-20',
-        ]);
-
-        $result = ATCTrainingStats::mentorsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
-    }
-
-    #[Test]
-    public function it_only_counts_mentors_with_sessions_in_date_range()
-    {
-        $account1 = Account::factory()->create(['id' => 100001]);
-        $account2 = Account::factory()->create(['id' => 100002]);
-        Member::factory()->create(['id' => 100001, 'cid' => 100001]);
-        Member::factory()->create(['id' => 100002, 'cid' => 100002]);
-
-        $tp = TrainingPosition::factory()->create(['category' => 'S2 Training', 'cts_positions' => ['EGKK_TWR']]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $account1->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tp->id,
-            'created_by' => $account1->id,
-        ]);
-        MentorTrainingPosition::create([
-            'account_id' => $account2->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tp->id,
-            'created_by' => $account2->id,
-        ]);
-
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-01',
-        ]);
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100002,
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-05-01',
-        ]);
-
-        $result = ATCTrainingStats::mentorsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 1], $result);
-    }
-
-    #[Test]
-    public function it_excludes_cancelled_and_no_show_sessions()
-    {
-        $account = Account::factory()->create(['id' => 100001]);
-        Member::factory()->create(['id' => 100001, 'cid' => 100001]);
-
-        $tp = TrainingPosition::factory()->create(['category' => 'S2 Training', 'cts_positions' => ['EGKK_TWR']]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $account->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tp->id,
-            'created_by' => $account->id,
-        ]);
-
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
+            'mentor_id' => 100004,
             'position' => 'EGKK_TWR',
             'taken_date' => '2026-02-01',
             'cancelled_datetime' => '2026-01-15 12:00:00',
         ]);
+        Session::factory()->accepted()->create(['mentor_id' => 100005, 'position' => 'EGKK_TWR', 'taken_date' => '2026-02-01', 'noShow' => 1]);
 
-        $result = ATCTrainingStats::mentorsByTG($this->startDate, $this->endDate);
-
-        $s2Entry = collect($result)->firstWhere('name', 'S2 Training');
-        $this->assertNull($s2Entry);
-        $this->assertContains(['name' => 'Total', 'value' => 0], $result);
-    }
-
-    #[Test]
-    public function it_handles_mentor_in_multiple_tgs()
-    {
-        $account = Account::factory()->create(['id' => 100001]);
-        Member::factory()->create(['id' => 100001, 'cid' => 100001]);
-
-        $tpS2 = TrainingPosition::factory()->create(['category' => 'S2 Training', 'cts_positions' => ['EGKK_TWR']]);
-        $tpS3 = TrainingPosition::factory()->create(['category' => 'S3 Training', 'cts_positions' => ['EGLL_N_APP']]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $account->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tpS2->id,
-            'created_by' => $account->id,
-        ]);
-        MentorTrainingPosition::create([
-            'account_id' => $account->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $tpS3->id,
-            'created_by' => $account->id,
-        ]);
-
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
-            'position' => 'EGKK_TWR',
-            'taken_date' => '2026-02-01',
-        ]);
-        Session::factory()->accepted()->create([
-            'mentor_id' => 100001,
-            'position' => 'EGLL_N_APP',
-            'taken_date' => '2026-02-15',
-        ]);
-
-        $result = ATCTrainingStats::mentorsByTG($this->startDate, $this->endDate);
-
-        $this->assertContains(['name' => 'S2 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'S3 Training', 'value' => 1], $result);
-        $this->assertContains(['name' => 'Total', 'value' => 2], $result);
+        $this->assertSame([
+            ['name' => 'S2 Training', 'value' => 1],
+            ['name' => 'S3 Training', 'value' => 2],
+            ['name' => 'Total', 'value' => 3],
+        ], ATCTrainingStats::mentorsByTG($this->startDate, $this->endDate));
     }
 }

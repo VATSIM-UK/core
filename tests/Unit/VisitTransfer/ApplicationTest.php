@@ -35,7 +35,7 @@ class ApplicationTest extends TestCase
     }
 
     #[Test]
-    public function it_can_create_a_new_application_for_a_user()
+    public function it_can_create_a_new_application_for_a_user_but_not_a_duplicate()
     {
         $this->user->addState(\App\Models\Mship\State::findByCode('INTERNATIONAL'));
 
@@ -47,24 +47,13 @@ class ApplicationTest extends TestCase
 
         $this->assertCount(1, $this->user->fresh()->visitTransferApplications);
         $this->assertCount(1, $this->user->fresh()->visitApplications);
-    }
 
-    #[Test]
-    public function it_throws_an_exception_when_attempting_to_create_a_duplicate_application()
-    {
-        $this->expectException(\App\Exceptions\VisitTransfer\Application\DuplicateApplicationException::class);
-
-        $this->user->addState(\App\Models\Mship\State::findByCode('INTERNATIONAL'));
-
-        $this->assertCount(0, $this->user->visitTransferApplications);
-
-        $this->user->fresh()->createVisitingTransferApplication([
-            'type' => Application::TYPE_VISIT,
-        ]);
-
-        $this->user->fresh()->createVisitingTransferApplication([
-            'type' => Application::TYPE_VISIT,
-        ]);
+        $this->assertThrows(
+            fn () => $this->user->fresh()->createVisitingTransferApplication([
+                'type' => Application::TYPE_VISIT,
+            ]),
+            \App\Exceptions\VisitTransfer\Application\DuplicateApplicationException::class,
+        );
     }
 
     #[Test]
@@ -183,55 +172,35 @@ class ApplicationTest extends TestCase
     }
 
     #[Test]
-    public function set_facility_marks90_day_check_as_not_required_when_facility_has_it_disabled()
+    public function set_facility_marks_only_disabled_checks_as_not_required()
     {
         $qual = Qualification::code('S2')->first();
         $this->user->addQualification($qual)->save();
 
-        $facility = Facility::factory()->visit('atc')->create([
-            'stage_checks' => true,
-            'training_required' => true,
-            'stage_statement_enabled' => false,
-            'auto_acceptance' => false,
-            'enable_90_day_check' => false,
-            'enable_50_hours_check' => true,
-        ]);
+        foreach ([false, true] as $enable90DayCheck) {
+            $facility = Facility::factory()->visit('atc')->create([
+                'stage_checks' => true,
+                'training_required' => true,
+                'stage_statement_enabled' => false,
+                'auto_acceptance' => false,
+                'enable_90_day_check' => $enable90DayCheck,
+                'enable_50_hours_check' => true,
+            ]);
 
-        $application = Application::factory()->visit('atc')->create([
-            'account_id' => $this->user->id,
-            'status' => Application::STATUS_IN_PROGRESS,
-        ]);
+            $application = Application::factory()->visit('atc')->create([
+                'account_id' => $this->user->id,
+                'status' => Application::STATUS_IN_PROGRESS,
+            ]);
 
-        $application->setFacility($facility);
+            $application->setFacility($facility);
 
-        $this->assertEquals(VTCheckStatus::NotRequired, $application->fresh()->check_outcome_90_day);
-        $this->assertNotEquals(VTCheckStatus::NotRequired, $application->fresh()->check_outcome_50_hours);
-    }
-
-    #[Test]
-    public function set_facility_does_not_set_not_required_when_all_checks_are_enabled()
-    {
-        $qual = Qualification::code('S2')->first();
-        $this->user->addQualification($qual)->save();
-
-        $facility = Facility::factory()->visit('atc')->create([
-            'stage_checks' => true,
-            'training_required' => true,
-            'stage_statement_enabled' => false,
-            'auto_acceptance' => false,
-            'enable_90_day_check' => true,
-            'enable_50_hours_check' => true,
-        ]);
-
-        $application = Application::factory()->visit('atc')->create([
-            'account_id' => $this->user->id,
-            'status' => Application::STATUS_IN_PROGRESS,
-        ]);
-
-        $application->setFacility($facility);
-
-        $this->assertNotEquals(VTCheckStatus::NotRequired, $application->fresh()->check_outcome_90_day);
-        $this->assertNotEquals(VTCheckStatus::NotRequired, $application->fresh()->check_outcome_50_hours);
+            if ($enable90DayCheck) {
+                $this->assertNotEquals(VTCheckStatus::NotRequired, $application->fresh()->check_outcome_90_day);
+            } else {
+                $this->assertEquals(VTCheckStatus::NotRequired, $application->fresh()->check_outcome_90_day);
+            }
+            $this->assertNotEquals(VTCheckStatus::NotRequired, $application->fresh()->check_outcome_50_hours);
+        }
     }
 
     #[Test]

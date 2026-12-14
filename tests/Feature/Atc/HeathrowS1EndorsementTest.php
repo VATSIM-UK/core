@@ -50,28 +50,11 @@ class HeathrowS1EndorsementTest extends TestCase
             ->assertViewHas('conditionsMet', true);
     }
 
-    public function test_it_fails_when_total_hours_insufficient()
+    public function test_it_fails_when_hours_are_insufficient_non_uk_or_not_on_roster()
     {
+        // Total hours insufficient.
         $account = $this->getS1Account();
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGKK_GND',
-            'minutes_online' => 30 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGCC_GND',
-            'minutes_online' => 30 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGPH_GND',
-            'minutes_online' => 10 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
+        $this->createSessions($account, ['EGKK_GND' => 30, 'EGCC_GND' => 30, 'EGPH_GND' => 10]);
 
         $this->actingAs($account->fresh())
             ->get(route(self::ROUTE))
@@ -79,30 +62,10 @@ class HeathrowS1EndorsementTest extends TestCase
             ->assertViewHas('totalMet', false)
             ->assertViewHas('hoursMet', false)
             ->assertViewHas('conditionsMet', false);
-    }
 
-    public function test_it_fails_when_gatwick_hours_insufficient()
-    {
+        // Gatwick hours insufficient.
         $account = $this->getS1Account();
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGKK_GND',
-            'minutes_online' => 29 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGCC_GND',
-            'minutes_online' => 30 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGPH_GND',
-            'minutes_online' => 41 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
+        $this->createSessions($account, ['EGKK_GND' => 29, 'EGCC_GND' => 30, 'EGPH_GND' => 41]);
 
         $this->actingAs($account->fresh())
             ->get(route(self::ROUTE))
@@ -110,59 +73,19 @@ class HeathrowS1EndorsementTest extends TestCase
             ->assertViewHas('gatwickMet', false)
             ->assertViewHas('hoursMet', false)
             ->assertViewHas('conditionsMet', false);
-    }
 
-    public function test_it_fails_for_hours_non_uk()
-    {
+        // Non-UK hours do not count.
         $account = $this->getS1Account();
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGKK_GND',
-            'minutes_online' => 30 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGCC_GND',
-            'minutes_online' => 30 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'LFPG_GND',
-            'minutes_online' => 500 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
+        $this->createSessions($account, ['EGKK_GND' => 30, 'EGCC_GND' => 30, 'LFPG_GND' => 500]);
 
         $this->actingAs($account->fresh())
             ->get(route(self::ROUTE))
             ->assertStatus(200)
             ->assertViewHas('hoursMet', false);
-    }
 
-    public function test_it_detects_not_on_roster()
-    {
+        // Not on the roster.
         $account = $this->getS1AccountNotOnRoster();
-
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGKK_GND',
-            'minutes_online' => 30 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGCC_GND',
-            'minutes_online' => 30 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $account->id,
-            'callsign' => 'EGPH_GND',
-            'minutes_online' => 40 * 60,
-            'facility_type' => Atc::TYPE_GND,
-        ]);
+        $this->createSessions($account, ['EGKK_GND' => 30, 'EGCC_GND' => 30, 'EGPH_GND' => 40]);
 
         $this->actingAs($account->fresh())
             ->get(route(self::ROUTE))
@@ -171,26 +94,36 @@ class HeathrowS1EndorsementTest extends TestCase
             ->assertViewHas('conditionsMet', false);
     }
 
-    public function test_it_redirects_for_non_s1()
+    public function test_it_redirects_for_non_s1_and_s2()
     {
-        $account = Account::factory()->create();
+        $nonS1 = Account::factory()->create();
 
-        $this->actingAs($account->fresh())
+        $this->actingAs($nonS1->fresh())
+            ->get(route(self::ROUTE))
+            ->assertRedirect(route('mship.manage.dashboard'));
+
+        $s2 = Account::factory()->create();
+        $s2->addQualification(Qualification::code('S2')->first());
+        $s2->save();
+
+        $this->actingAs($s2->fresh())
             ->get(route(self::ROUTE))
             ->assertRedirect(route('mship.manage.dashboard'));
     }
 
-    public function test_it_redirects_for_s2()
+    /**
+     * @param  array<string, int>  $hoursByCallsign
+     */
+    private function createSessions(Account $account, array $hoursByCallsign): void
     {
-        $account = Account::factory()->create();
-
-        $qualification = Qualification::code('S2')->first();
-        $account->addQualification($qualification);
-        $account->save();
-
-        $this->actingAs($account->fresh())
-            ->get(route(self::ROUTE))
-            ->assertRedirect(route('mship.manage.dashboard'));
+        foreach ($hoursByCallsign as $callsign => $hours) {
+            factory(Atc::class)->create([
+                'account_id' => $account->id,
+                'callsign' => $callsign,
+                'minutes_online' => $hours * 60,
+                'facility_type' => Atc::TYPE_GND,
+            ]);
+        }
     }
 
     private function getS1Account(): Account

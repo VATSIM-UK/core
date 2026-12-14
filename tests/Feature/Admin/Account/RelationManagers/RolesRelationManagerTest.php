@@ -21,8 +21,6 @@ class RolesRelationManagerTest extends BaseAdminTestCase
 
     private Role $role2;
 
-    private Role $role3;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -32,7 +30,6 @@ class RolesRelationManagerTest extends BaseAdminTestCase
 
         $this->role1 = Role::create(['name' => 'Role 1', 'guard_name' => 'web']);
         $this->role2 = Role::create(['name' => 'Role 2', 'guard_name' => 'web']);
-        $this->role3 = Role::create(['name' => 'Role 3', 'guard_name' => 'web']);
     }
 
     public function test_wildcard_user_can_see_all_roles()
@@ -117,6 +114,7 @@ class RolesRelationManagerTest extends BaseAdminTestCase
             ->assertHasNoTableActionErrors();
 
         $this->assertTrue($this->user->can($this->service->delegatePermissionName($this->role1)));
+        $this->assertTrue($this->targetAccount->fresh()->hasRole($this->role1));
     }
 
     public function test_delegate_user_can_only_attach_permitted_roles()
@@ -137,6 +135,7 @@ class RolesRelationManagerTest extends BaseAdminTestCase
             ->assertHasNoTableActionErrors();
 
         $this->assertTrue($this->user->can($this->service->delegatePermissionName($this->role1)));
+        $this->assertTrue($this->targetAccount->fresh()->hasRole($this->role1));
 
         Livewire::actingAs($this->user)
             ->test(RolesRelationManager::class, [
@@ -146,6 +145,7 @@ class RolesRelationManagerTest extends BaseAdminTestCase
             ->callTableAction('attach', data: ['recordId' => $this->role2->id]);
 
         $this->assertFalse($this->user->can($this->service->delegatePermissionName($this->role2)));
+        $this->assertFalse($this->targetAccount->fresh()->hasRole($this->role2));
     }
 
     public function test_wildcard_delegate_cannot_attach_a_role_above_their_privilege()

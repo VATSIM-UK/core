@@ -13,8 +13,13 @@ use Tests\TestCase;
 class MasterSupervisorOutOfMemoryTest extends TestCase
 {
     #[Test]
-    public function it_notifies_bugsnag_once_per_throttle_window()
+    public function it_notifies_bugsnag_and_pings_the_technology_role_once_per_throttle_window()
     {
+        config([
+            'services.discord.critical_alerts_channel_id' => '999',
+            'services.discord.technology_role_id' => '888',
+        ]);
+
         Bugsnag::shouldReceive('notifyError')
             ->once()
             ->withArgs(function (string $name, string $message, callable $callback) {
@@ -23,22 +28,6 @@ class MasterSupervisorOutOfMemoryTest extends TestCase
 
                 return true;
             });
-
-        $master = $this->master();
-
-        event(new MasterSupervisorOutOfMemory($master));
-        event(new MasterSupervisorOutOfMemory($master));
-    }
-
-    #[Test]
-    public function it_pings_the_technology_role_in_discord_once_per_throttle_window()
-    {
-        config([
-            'services.discord.critical_alerts_channel_id' => '999',
-            'services.discord.technology_role_id' => '888',
-        ]);
-
-        Bugsnag::shouldReceive('notifyError')->once();
 
         $this->mock(Discord::class)
             ->shouldReceive('sendMessageToChannel')

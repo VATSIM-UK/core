@@ -83,8 +83,9 @@ class PilotTrainingStatsTest extends TestCase
     }
 
     #[Test]
-    public function it_excludes_exams_taken_outside_range_even_if_filed_inside_range()
+    public function it_counts_exams_by_taken_date_not_filed_date()
     {
+        // Filed in range but taken outside range: not counted.
         $lateFiledBooking = ExamBooking::factory()->create(['exam' => 'P1', 'taken_date' => '2019-12-20']);
 
         PracticalResult::factory()->create([
@@ -94,17 +95,7 @@ class PilotTrainingStatsTest extends TestCase
             'date' => '2020-01-05',
         ]);
 
-        $result = PilotTrainingStats::examCount(
-            Carbon::parse('2020-01-01'),
-            Carbon::parse('2020-03-31'),
-            'P1'
-        );
-        $this->assertEquals('0 / 0', $result, 'Exam filed in range but taken outside range should not be counted');
-    }
-
-    #[Test]
-    public function it_includes_exams_taken_inside_range_even_if_filed_outside_range()
-    {
+        // Taken in range but filed outside range: counted.
         $earlyExamBooking = ExamBooking::factory()->create(['exam' => 'P1', 'taken_date' => '2020-03-28']);
 
         PracticalResult::factory()->create([
@@ -119,7 +110,7 @@ class PilotTrainingStatsTest extends TestCase
             Carbon::parse('2020-03-31'),
             'P1'
         );
-        $this->assertEquals('1 / 1', $result, 'Exam taken in range but filed outside range should still be counted');
+        $this->assertEquals('1 / 1', $result, 'Only the exam taken inside the range should be counted, regardless of filing date');
     }
 
     #[Test]
@@ -174,33 +165,7 @@ class PilotTrainingStatsTest extends TestCase
     }
 
     #[Test]
-    public function it_counts_unique_mentors()
-    {
-        Session::factory()->create([
-            'mentor_id' => 1,
-            'position' => 'P1_PPL(A)',
-            'taken_date' => '2020-02-01',
-        ]);
-        Session::factory()->create([
-            'mentor_id' => 2,
-            'position' => 'P2_SEIR(A)',
-            'taken_date' => '2020-02-01',
-        ]);
-        Session::factory()->create([
-            'mentor_id' => 1,
-            'position' => 'P1_PPL(A)',
-            'taken_date' => '2020-04-01',
-        ]);
-
-        $count = PilotTrainingStats::mentorCount(
-            Carbon::parse('2020-01-01'),
-            Carbon::parse('2020-03-01')
-        );
-        $this->assertEquals(2, $count, 'Should count 2 unique mentors in Q1 2020');
-    }
-
-    #[Test]
-    public function it_counts_mentor_stats()
+    public function it_counts_unique_mentors_and_mentor_stats()
     {
         Member::Factory()->create([
             'id' => 1,
@@ -228,6 +193,12 @@ class PilotTrainingStatsTest extends TestCase
             'position' => 'P1_PPL(A)',
             'taken_date' => '2020-04-01',
         ]);
+
+        $count = PilotTrainingStats::mentorCount(
+            Carbon::parse('2020-01-01'),
+            Carbon::parse('2020-03-01')
+        );
+        $this->assertEquals(2, $count, 'Should count 2 unique mentors in Q1 2020');
 
         $stats = PilotTrainingStats::mentorStats(
             Carbon::parse('2020-01-01'),

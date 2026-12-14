@@ -11,7 +11,7 @@ class AuditHelperTest extends TestCase
     #[Test]
     public function it_writes_to_the_audit_channel_with_actor_context()
     {
-        $actor = $this->user; // member-role account helper from TestCase
+        $actor = \App\Models\Mship\Account::factory()->make();
         $this->actingAs($actor);
 
         Log::shouldReceive('channel')->with('audit')->andReturnSelf();

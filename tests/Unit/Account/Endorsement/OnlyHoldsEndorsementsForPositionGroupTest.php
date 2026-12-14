@@ -12,44 +12,23 @@ use Tests\TestCase;
 class OnlyHoldsEndorsementsForPositionGroupTest extends TestCase
 {
     #[Test]
-    public function it_treats_a_position_within_the_group_as_an_endorsement_for_the_group(): void
+    public function it_determines_whether_an_account_only_holds_endorsements_for_the_position_group(): void
     {
         $positionGroup = $this->makePositionGroup();
-        $position = Position::factory()->create();
-        $positionGroup->positions()->attach($position->id);
+        $positionInGroup = Position::factory()->create();
+        $positionGroup->positions()->attach($positionInGroup->id);
+        $positionOutsideGroup = Position::factory()->create();
 
-        $account = $this->endorse(Account::factory()->create(), Position::class, $position->id);
+        $account = $this->endorse(Account::factory()->createQuietly(), Position::class, $positionInGroup->id);
+        $this->assertTrue($account->onlyHoldsEndorsementsForPositionGroup($positionGroup), 'A position within the group counts as an endorsement for the group');
 
-        $this->assertTrue($account->onlyHoldsEndorsementsForPositionGroup($positionGroup));
-    }
+        $this->assertFalse(Account::factory()->createQuietly()->onlyHoldsEndorsementsForPositionGroup($positionGroup), 'No active endorsements');
 
-    #[Test]
-    public function it_returns_false_when_the_account_has_no_active_endorsements(): void
-    {
-        $positionGroup = $this->makePositionGroup();
+        $account = $this->endorse(Account::factory()->createQuietly(), PositionGroup::class, $positionGroup->id, now()->subDay());
+        $this->assertFalse($account->onlyHoldsEndorsementsForPositionGroup($positionGroup), 'Only endorsement has expired');
 
-        $this->assertFalse(Account::factory()->create()->onlyHoldsEndorsementsForPositionGroup($positionGroup));
-    }
-
-    #[Test]
-    public function it_returns_false_when_the_only_endorsement_has_expired(): void
-    {
-        $positionGroup = $this->makePositionGroup();
-
-        $account = $this->endorse(Account::factory()->create(), PositionGroup::class, $positionGroup->id, now()->subDay());
-
-        $this->assertFalse($account->onlyHoldsEndorsementsForPositionGroup($positionGroup));
-    }
-
-    #[Test]
-    public function it_returns_false_when_the_position_is_outside_the_group(): void
-    {
-        $positionGroup = $this->makePositionGroup();
-        $position = Position::factory()->create();
-
-        $account = $this->endorse(Account::factory()->create(), Position::class, $position->id);
-
-        $this->assertFalse($account->onlyHoldsEndorsementsForPositionGroup($positionGroup));
+        $account = $this->endorse(Account::factory()->createQuietly(), Position::class, $positionOutsideGroup->id);
+        $this->assertFalse($account->onlyHoldsEndorsementsForPositionGroup($positionGroup), 'Position outside the group');
     }
 
     private function makePositionGroup(): PositionGroup

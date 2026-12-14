@@ -34,9 +34,11 @@ class CheckEmailPreferencesTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_true_for_notifications_without_email_type(): void
+    public function it_only_blocks_mail_when_the_email_type_is_disabled(): void
     {
         $account = Account::factory()->create();
+
+        // Notification without an email type
         $notification = new class extends Notification
         {
             public function via($notifiable)
@@ -45,47 +47,25 @@ class CheckEmailPreferencesTest extends TestCase
             }
         };
 
-        $result = $this->listener->handle($this->buildEvent($account, $notification));
-
-        $this->assertTrue($result);
-    }
-
-    #[Test]
-    public function it_returns_true_when_email_is_enabled(): void
-    {
-        $account = Account::factory()->create();
-        $notification = $this->notificationFor(EmailType::ExamAccepted);
-
-        $result = $this->listener->handle($this->buildEvent($account, $notification));
-
-        $this->assertTrue($result);
-    }
-
-    #[Test]
-    public function it_returns_false_when_email_is_disabled(): void
-    {
-        $account = Account::factory()->create();
-        $account->setEmailEnabled(EmailType::ExamAccepted, false);
+        $this->assertTrue($this->listener->handle($this->buildEvent($account, $notification)));
 
         $notification = $this->notificationFor(EmailType::ExamAccepted);
 
-        $result = $this->listener->handle($this->buildEvent($account, $notification));
+        // Email enabled
+        $this->assertTrue($this->listener->handle($this->buildEvent($account, $notification)));
 
-        $this->assertFalse($result);
-    }
-
-    #[Test]
-    public function it_returns_true_when_notifiable_lacks_is_email_enabled_method(): void
-    {
+        // Notifiable without an isEmailEnabled method
         $notifiable = new class
         {
             // No isEmailEnabled method
         };
-        $notification = $this->notificationFor(EmailType::ExamAccepted);
 
-        $result = $this->listener->handle($this->buildEvent($notifiable, $notification));
+        $this->assertTrue($this->listener->handle($this->buildEvent($notifiable, $notification)));
 
-        $this->assertTrue($result);
+        // Email disabled
+        $account->setEmailEnabled(EmailType::ExamAccepted, false);
+
+        $this->assertFalse($this->listener->handle($this->buildEvent($account->fresh(), $notification)));
     }
 
     private function notificationFor(EmailType $type): Notification

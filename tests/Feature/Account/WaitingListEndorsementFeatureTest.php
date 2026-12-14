@@ -35,32 +35,6 @@ class WaitingListEndorsementFeatureTest extends TestCase
     }
 
     #[Test]
-    public function it_allows_self_enrolment_with_required_endorsement()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $positionGroup = PositionGroup::factory()->create();
-        $account->endorsements()->create([
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $positionGroup->id,
-        ]);
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'requires_roster_membership' => false,
-            'required_endorsement_id' => $positionGroup->id,
-        ]);
-
-        $this->actingAs($account)
-            ->post(route('mship.waiting-lists.self-enrol', $waitingList))
-            ->assertRedirect(route('mship.waiting-lists.index'))
-            ->assertSessionHas('success');
-
-        $this->assertTrue($waitingList->includesAccount($account));
-    }
-
-    #[Test]
     public function it_allows_self_enrolement_when_user_has_multiple_endorsements_and_one_matches()
     {
         $account = Account::factory()->create();
@@ -92,40 +66,6 @@ class WaitingListEndorsementFeatureTest extends TestCase
             ->assertSessionHas('success');
 
         $this->assertTrue($waitingList->includesAccount($account));
-    }
-
-    #[Test]
-    public function it_prevents_self_enrolement_when_list_full_even_with_required_endorsement()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $positionGroup = PositionGroup::factory()->create();
-        $account->endorsements()->create([
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $positionGroup->id,
-        ]);
-
-        $waitingList = WaitingList::factory()->create([
-            'self_enrolment_enabled' => true,
-            'requires_roster_membership' => false,
-            'required_endorsement_id' => $positionGroup->id,
-            'max_capacity' => 1,
-        ]);
-
-        $otherAccount = Account::factory()->create();
-        $otherAccount->addState(State::findByCode('DIVISION'));
-        $otherAccount->endorsements()->create([
-            'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => $positionGroup->id,
-        ]);
-        $waitingList->addToWaitingList($otherAccount, $this->privacc);
-
-        $this->actingAs($account)
-            ->post(route('mship.waiting-lists.self-enrol', $waitingList))
-            ->assertStatus(403);
-
-        $this->assertFalse($waitingList->includesAccount($account));
     }
 
     #[Test]

@@ -12,7 +12,6 @@ use App\Models\Mship\State;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 use Mockery\MockInterface;
@@ -21,13 +20,16 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class TrainingPlaceSoloEndorsementTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected function setUp(): void
     {
         parent::setUp();
 
         Event::fake();
+
+        // UKCP is a real outbound HTTP call; default to "unavailable" (null), which falls back to suffix matching.
+        $this->mock(UKCP::class, function (MockInterface $mock) {
+            $mock->shouldReceive('getTopDownPositionsForPosition')->andReturn(null);
+        });
 
         $this->panelUser->givePermissionTo('endorsement.create.temporary');
 

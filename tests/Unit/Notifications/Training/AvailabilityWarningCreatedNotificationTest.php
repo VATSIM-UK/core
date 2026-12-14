@@ -55,69 +55,26 @@ class AvailabilityWarningCreatedNotificationTest extends TestCase
     }
 
     #[Test]
-    public function it_sends_via_mail_channel(): void
-    {
-        $notification = new AvailabilityWarningCreated($this->availabilityWarning);
-
-        $channels = $notification->via($this->account);
-
-        $this->assertContains('mail', $channels);
-    }
-
-    #[Test]
-    public function it_generates_mail_message_with_correct_subject(): void
+    public function it_generates_the_mail_message(): void
     {
         $notification = new AvailabilityWarningCreated($this->availabilityWarning);
 
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals('Action Required: Update Your Availability', $mailMessage->subject);
-    }
-
-    #[Test]
-    public function it_generates_mail_message_with_correct_view_data(): void
-    {
-        $notification = new AvailabilityWarningCreated($this->availabilityWarning);
-
-        $mailMessage = $notification->toMail($this->account);
-
         $this->assertEquals('emails.training.availability_warning', $mailMessage->view);
         $this->assertArrayHasKey('recipient', $mailMessage->viewData);
         $this->assertArrayHasKey('expires_at', $mailMessage->viewData);
         $this->assertArrayHasKey('days_to_expire', $mailMessage->viewData);
-    }
-
-    #[Test]
-    public function it_includes_expiry_date_in_view_data(): void
-    {
-        $notification = new AvailabilityWarningCreated($this->availabilityWarning);
-
-        $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals(
             $this->availabilityWarning->expires_at->format('Y-m-d H:i:s'),
             $mailMessage->viewData['expires_at']->format('Y-m-d H:i:s')
         );
-    }
-
-    #[Test]
-    public function it_calculates_days_to_expire_correctly(): void
-    {
-        $notification = new AvailabilityWarningCreated($this->availabilityWarning);
-
-        $mailMessage = $notification->toMail($this->account);
 
         $days = (int) ceil(now()->diffInHours($this->availabilityWarning->expires_at, false) / 24);
         $expected = $days.' '.($days === 1 ? 'day' : 'days');
         $this->assertEquals($expected, $mailMessage->viewData['days_to_expire']);
-    }
-
-    #[Test]
-    public function it_includes_correct_recipient_in_view_data(): void
-    {
-        $notification = new AvailabilityWarningCreated($this->availabilityWarning);
-
-        $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals($this->account->id, $mailMessage->viewData['recipient']->id);
     }

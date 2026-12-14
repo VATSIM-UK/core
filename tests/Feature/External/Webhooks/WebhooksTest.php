@@ -20,20 +20,7 @@ class WebhooksTest extends TestCase
         config(['services.vatsim-net.webhook.key' => 'test-webhook-key']);
     }
 
-    public function test_webhook_rejects_every_request_when_no_key_is_configured()
-    {
-        \Bus::fake();
-        config(['services.vatsim-net.webhook.key' => '']);
-
-        $this->post(route('external.vatsim-net.webhook'), $this->buildChangedSample(), [])
-            ->assertStatus(403);
-        $this->post(route('external.vatsim-net.webhook'), $this->buildChangedSample(), ['Authorization' => ''])
-            ->assertStatus(403);
-        $this->post(route('external.vatsim-net.webhook'), $this->buildChangedSample(), ['Authorization' => 'anything'])
-            ->assertStatus(403);
-    }
-
-    public function test_webhook_rejects_missing_or_empty_authorization_header()
+    public function test_webhook_rejects_missing_or_wrong_authorization_and_everything_when_no_key_is_configured()
     {
         \Bus::fake();
 
@@ -43,42 +30,17 @@ class WebhooksTest extends TestCase
             ->assertStatus(403);
         $this->post(route('external.vatsim-net.webhook'), $this->buildChangedSample(), ['Authorization' => 'wrong-key'])
             ->assertStatus(403);
-    }
 
-    public function test_changed_action_get_dispatched()
-    {
-        \Queue::fake();
-        \Bus::fake();
+        config(['services.vatsim-net.webhook.key' => '']);
 
-        $response = $this->post(
-            route('external.vatsim-net.webhook'),
-            $this->buildChangedSample(),
-            $this->authHeaders()
-        );
+        $this->post(route('external.vatsim-net.webhook'), $this->buildChangedSample(), [])
+            ->assertStatus(403);
+        $this->post(route('external.vatsim-net.webhook'), $this->buildChangedSample(), ['Authorization' => ''])
+            ->assertStatus(403);
+        $this->post(route('external.vatsim-net.webhook'), $this->buildChangedSample(), ['Authorization' => 'anything'])
+            ->assertStatus(403);
 
-        $response->assertStatus(200);
-
-        \Bus::assertChained([
-            MemberChangedAction::class,
-        ]);
-    }
-
-    public function test_created_action_get_dispatched()
-    {
-        \Queue::fake();
-        \Bus::fake();
-
-        $response = $this->post(
-            route('external.vatsim-net.webhook'),
-            $this->buildCreatedSample(),
-            $this->authHeaders()
-        );
-
-        $response->assertStatus(200);
-
-        \Bus::assertChained([
-            MemberCreatedAction::class,
-        ]);
+        \Bus::assertNothingDispatched();
     }
 
     public function test_actions_occur_in_correct_order()
@@ -126,7 +88,7 @@ class WebhooksTest extends TestCase
             });
     }
 
-    public function test_creation_handler()
+    private function createAccountViaWebhook(): void
     {
         $webhook = $this->buildCreatedSample();
         $accountId = $webhook['resource'];
@@ -142,23 +104,26 @@ class WebhooksTest extends TestCase
         $this->assertTrue($account->hasQualification(Qualification::code('P0')->firstOrFail()));
     }
 
-    public function test_update_handler()
+    public function test_creation_and_update_handlers_without_changing_the_account_id()
     {
-        $this->test_creation_handler();
+        $this->createAccountViaWebhook();
 
         $webhook = $this->buildChangedSample();
         $accountId = $webhook['resource'];
+        $webhook['actions'][0]['deltas'][] = ['field' => 'id', 'before' => $accountId, 'after' => 9999999];
+
         MemberChangedAction::dispatchSync($accountId, $webhook['actions'][0]);
 
         $this->assertInstanceOf(Account::class, $account = Account::find($accountId));
         $this->assertTrue($account->hasQualification(Qualification::code('S1')->firstOrFail()));
+        $this->assertNull(Account::find(9999999));
     }
 
     public function test_update_leave_division()
     {
         // Make sure that account is booted from waiting list when leaving division
 
-        $this->test_creation_handler();
+        $this->createAccountViaWebhook();
 
         $webhook = $this->buildLeavingSample();
         $accountId = $webhook['resource'];
@@ -174,20 +139,6 @@ class WebhooksTest extends TestCase
         $this->assertNotEquals('GBR', $account->primary_state->pivot->division);
 
         $this->assertFalse($waitingList->includesAccount($account));
-    }
-
-    public function test_update_cannot_change_account_id()
-    {
-        $this->test_creation_handler();
-
-        $webhook = $this->buildChangedSample();
-        $accountId = $webhook['resource'];
-        $webhook['actions'][0]['deltas'][] = ['field' => 'id', 'before' => $accountId, 'after' => 9999999];
-
-        MemberChangedAction::dispatchSync($accountId, $webhook['actions'][0]);
-
-        $this->assertNotNull(Account::find($accountId));
-        $this->assertNull(Account::find(9999999));
     }
 
     private function authHeaders(): array

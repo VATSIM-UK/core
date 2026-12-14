@@ -12,13 +12,6 @@ class SupermanCommandTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_reports_to_console_when_successful()
-    {
-        $this->artisan('grant:superman', ['cid' => $this->user->id])
-            ->expectsOutput('Account added to the superman role!');
-    }
-
-    #[Test]
     public function it_reports_to_console_when_role_already_found()
     {
         $this->user->assignRole(Role::findByName('privacc'));

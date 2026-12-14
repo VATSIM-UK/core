@@ -29,19 +29,10 @@ class TrainingPlaceAvailabilityGracePeriodTest extends TestCase
             $place->availabilityCheckGracePeriodEndsAt()->format('Y-m-d H:i:s')
         );
 
-        Carbon::setTestNow();
-    }
-
-    #[Test]
-    public function it_reports_outside_grace_period_from_cutoff_instant_onwards(): void
-    {
+        // Outside the grace period from the cutoff instant onwards.
         Carbon::setTestNow('2026-04-03 00:00:00');
 
-        $place = TrainingPlace::withoutEvents(fn () => TrainingPlace::factory()->create([
-            'created_at' => Carbon::parse('2026-04-01 00:00:00'),
-        ]));
-
-        $this->assertFalse($place->isWithinAvailabilityCheckGracePeriod());
+        $this->assertFalse($place->fresh()->isWithinAvailabilityCheckGracePeriod());
 
         Carbon::setTestNow();
     }

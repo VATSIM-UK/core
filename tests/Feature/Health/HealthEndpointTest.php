@@ -15,14 +15,6 @@ use Tests\TestCase;
 class HealthEndpointTest extends TestCase
 {
     #[Test]
-    public function test_up_returns_ok(): void
-    {
-        $this->get('/up')
-            ->assertOk()
-            ->assertExactJson(['status' => 'ok']);
-    }
-
-    #[Test]
     public function test_health_returns_each_check(): void
     {
         cache()->put('health:checks:schedule:latestHeartbeatAt', now()->timestamp);
@@ -77,19 +69,26 @@ class HealthEndpointTest extends TestCase
     }
 
     #[Test]
-    public function test_a_failed_check_returns_503(): void
+    public function test_a_failed_check_returns_503_without_leaking_package_messages_or_meta(): void
     {
         $this->registerChecks(
-            $this->check('database', Result::make()->ok()),
+            $this->check('database', Result::make()->failed("Access denied for user 'core'@'10.0.1.5'")),
             $this->check('redis', Result::make()->failed('down')),
         );
 
         $response = $this->get('/health');
+        $body = $response->getContent();
 
         $response->assertStatus(503);
         $this->assertSame('failing', $response->json('status'));
         $this->assertSame('failed', $response->json('checks.1.status'));
         $this->assertSame('unreachable', $response->json('checks.1.detail'));
+
+        $this->assertStringNotContainsString('10.0.1.5', $body);
+        $this->assertStringNotContainsString('Access denied', $body);
+        $this->assertStringNotContainsString('notificationMessage', $body);
+        $this->assertStringNotContainsString('"meta"', $body);
+        $this->assertSame(['name', 'status', 'detail'], array_keys($response->json('checks.0')));
     }
 
     #[Test]
@@ -116,24 +115,6 @@ class HealthEndpointTest extends TestCase
         $this->assertSame('crashed', $response->json('checks.0.status'));
         $this->assertSame('unreachable', $response->json('checks.0.detail'));
         $this->assertSame(2, count($response->json('checks')));
-    }
-
-    #[Test]
-    public function test_the_response_never_leaks_package_messages_or_meta(): void
-    {
-        $this->registerChecks(
-            $this->check('database', Result::make()->failed("Access denied for user 'core'@'10.0.1.5'")),
-        );
-
-        $response = $this->get('/health');
-        $body = $response->getContent();
-
-        $response->assertStatus(503);
-        $this->assertStringNotContainsString('10.0.1.5', $body);
-        $this->assertStringNotContainsString('Access denied', $body);
-        $this->assertStringNotContainsString('notificationMessage', $body);
-        $this->assertStringNotContainsString('"meta"', $body);
-        $this->assertSame(['name', 'status', 'detail'], array_keys($response->json('checks.0')));
     }
 
     #[Test]

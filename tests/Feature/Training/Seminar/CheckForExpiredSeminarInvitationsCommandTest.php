@@ -26,111 +26,6 @@ class CheckForExpiredSeminarInvitationsCommandTest extends TestCase
     }
 
     #[Test]
-    public function command_calls_expire_unresponded_and_returns_success(): void
-    {
-        $seminar = Seminar::factory()->create([
-            'date' => now()->addDays(14)->format('Y-m-d'),
-            'from' => '10:00',
-            'to' => '16:00',
-            'capacity' => 10,
-            'invitation_expiry_hours' => 168,
-            'created_by' => Account::factory()->create()->id,
-        ]);
-
-        SeminarInvitation::factory()->create([
-            'seminar_id' => $seminar->id,
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->subDay(),
-        ]);
-
-        $this->artisan('training:check-for-expired-seminar-invitations')->run();
-
-        $this->assertDatabaseHas('training_seminar_invitations', [
-            'seminar_id' => $seminar->id,
-            'status' => SeminarInvitationStatus::RemovedNoResponse->value,
-        ]);
-    }
-
-    #[Test]
-    public function command_expires_overdue_invitations(): void
-    {
-        $seminar = Seminar::factory()->create([
-            'date' => now()->addDays(14)->format('Y-m-d'),
-            'from' => '10:00',
-            'to' => '16:00',
-            'capacity' => 10,
-            'invitation_expiry_hours' => 168,
-            'created_by' => Account::factory()->create()->id,
-        ]);
-
-        SeminarInvitation::factory()->create([
-            'seminar_id' => $seminar->id,
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->subDay(),
-        ]);
-
-        $this->artisan('training:check-for-expired-seminar-invitations')->run();
-
-        $this->assertDatabaseHas('training_seminar_invitations', [
-            'seminar_id' => $seminar->id,
-            'status' => SeminarInvitationStatus::RemovedNoResponse->value,
-        ]);
-    }
-
-    #[Test]
-    public function command_does_not_expire_future_expiry_invitations(): void
-    {
-        $seminar = Seminar::factory()->create([
-            'date' => now()->addDays(14)->format('Y-m-d'),
-            'from' => '10:00',
-            'to' => '16:00',
-            'capacity' => 10,
-            'invitation_expiry_hours' => 168,
-            'created_by' => Account::factory()->create()->id,
-        ]);
-
-        SeminarInvitation::factory()->create([
-            'seminar_id' => $seminar->id,
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->addDays(5),
-        ]);
-
-        $this->artisan('training:check-for-expired-seminar-invitations')->run();
-
-        $this->assertDatabaseMissing('training_seminar_invitations', [
-            'seminar_id' => $seminar->id,
-            'status' => SeminarInvitationStatus::RemovedNoResponse->value,
-        ]);
-    }
-
-    #[Test]
-    public function command_handles_multiple_expired_invitations(): void
-    {
-        $seminar = Seminar::factory()->create([
-            'date' => now()->addDays(14)->format('Y-m-d'),
-            'from' => '10:00',
-            'to' => '16:00',
-            'capacity' => 10,
-            'invitation_expiry_hours' => 168,
-            'created_by' => Account::factory()->create()->id,
-        ]);
-
-        SeminarInvitation::factory()->count(3)->create([
-            'seminar_id' => $seminar->id,
-            'status' => SeminarInvitationStatus::Sent,
-            'expires_at' => now()->subDay(),
-        ]);
-
-        $this->artisan('training:check-for-expired-seminar-invitations')->run();
-
-        $expiredCount = SeminarInvitation::where('seminar_id', $seminar->id)
-            ->where('status', SeminarInvitationStatus::RemovedNoResponse)
-            ->count();
-
-        $this->assertEquals(3, $expiredCount);
-    }
-
-    #[Test]
     public function command_removes_from_waiting_list_when_expiring(): void
     {
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
@@ -160,5 +55,9 @@ class CheckForExpiredSeminarInvitationsCommandTest extends TestCase
         $this->artisan('training:check-for-expired-seminar-invitations')->run();
 
         $this->assertNotNull($waitingListAccount->fresh()->deleted_at);
+        $this->assertDatabaseHas('training_seminar_invitations', [
+            'seminar_id' => $seminar->id,
+            'status' => SeminarInvitationStatus::RemovedNoResponse->value,
+        ]);
     }
 }

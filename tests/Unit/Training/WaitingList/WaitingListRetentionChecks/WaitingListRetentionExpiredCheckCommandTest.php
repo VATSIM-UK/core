@@ -12,7 +12,7 @@ use Tests\TestCase;
 class WaitingListRetentionExpiredCheckCommandTest extends TestCase
 {
     #[Test]
-    public function test_dispatches_removal_jobs_for_expired_retention_checks()
+    public function test_dispatches_removal_jobs_only_for_expired_pending_retention_checks()
     {
         Bus::fake();
 
@@ -26,6 +26,11 @@ class WaitingListRetentionExpiredCheckCommandTest extends TestCase
             'status' => WaitingListRetentionCheck::STATUS_EXPIRED,
         ]);
 
+        $nonExpiredRetentionCheck = WaitingListRetentionCheck::factory()->create([
+            'expires_at' => now()->addDays(1),
+            'status' => WaitingListRetentionCheck::STATUS_PENDING,
+        ]);
+
         Artisan::call('waiting-lists:check-for-expired-retention-checks');
 
         Bus::assertDispatched(ActionWaitingListRetentionCheckRemoval::class, function ($job) use ($retentionCheck) {
@@ -35,22 +40,9 @@ class WaitingListRetentionExpiredCheckCommandTest extends TestCase
         Bus::assertNotDispatched(ActionWaitingListRetentionCheckRemoval::class, function ($job) use ($retentionCheckAlreadyExpired) {
             return $job->retentionCheck->id === $retentionCheckAlreadyExpired->id;
         });
-    }
 
-    #[Test]
-    public function test_does_not_dispatch_removal_jobs_for_non_expired_retention_checks()
-    {
-        Bus::fake();
-
-        $retentionCheck = WaitingListRetentionCheck::factory()->create([
-            'expires_at' => now()->addDays(1),
-            'status' => WaitingListRetentionCheck::STATUS_PENDING,
-        ]);
-
-        Artisan::call('waiting-lists:check-for-expired-retention-checks');
-
-        Bus::assertNotDispatched(ActionWaitingListRetentionCheckRemoval::class, function ($job) use ($retentionCheck) {
-            return $job->retentionCheck->id === $retentionCheck->id;
+        Bus::assertNotDispatched(ActionWaitingListRetentionCheckRemoval::class, function ($job) use ($nonExpiredRetentionCheck) {
+            return $job->retentionCheck->id === $nonExpiredRetentionCheck->id;
         });
     }
 }

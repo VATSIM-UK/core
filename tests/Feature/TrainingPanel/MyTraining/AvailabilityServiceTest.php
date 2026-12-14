@@ -7,14 +7,11 @@ use App\Models\Mship\Account;
 use App\Models\Training\Availability;
 use App\Services\Training\AvailabilityService;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class AvailabilityServiceTest extends TestCase
 {
-    use DatabaseTransactions;
-
     protected AvailabilityService $service;
 
     protected Member $member;
@@ -33,30 +30,37 @@ class AvailabilityServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_false_if_start_time_is_after_end_time()
+    public function it_rejects_invalid_slots(): void
     {
-        $start = Carbon::parse('2026-04-19 21:00:00');
-        $end = Carbon::parse('2026-04-19 18:00:00');
+        $cases = [
+            'end before start' => [
+                Carbon::parse('2026-04-19 21:00:00'),
+                Carbon::parse('2026-04-19 18:00:00'),
+                'The availability end time must be after the start time.',
+            ],
+            'shorter than minimum duration' => [
+                Carbon::parse('2026-04-19 18:00:00'),
+                Carbon::parse('2026-04-19 18:30:00'),
+                'Availability slots must be at least '.AvailabilityService::MINIMUM_SLOT_DURATION_MINUTES.' minutes long.',
+            ],
+            'in the past' => [
+                Carbon::parse('2026-04-17 12:00:00'),
+                Carbon::parse('2026-04-17 14:00:00'),
+                'Availability cannot be in the past.',
+            ],
+            'after the window' => [
+                Carbon::parse('2026-05-20 18:00:00', 'UTC'),
+                Carbon::parse('2026-05-20 21:00:00', 'UTC'),
+                'Availability cannot be more than '.AvailabilityService::MAX_FUTURE_DAYS.' days in the future.',
+            ],
+        ];
 
-        [$valid, $message] = $this->service->isSlotValid($this->account->id, $start, $end);
+        foreach ($cases as $case => [$start, $end, $expectedMessage]) {
+            [$valid, $message] = $this->service->isSlotValid($this->account->id, $start, $end);
 
-        $this->assertFalse($valid);
-        $this->assertEquals('The availability end time must be after the start time.', $message);
-    }
-
-    #[Test]
-    public function it_returns_false_if_slot_is_shorter_than_minimum_duration()
-    {
-        $start = Carbon::parse('2026-04-19 18:00:00');
-        $end = Carbon::parse('2026-04-19 18:30:00');
-
-        [$valid, $message] = $this->service->isSlotValid($this->account->id, $start, $end);
-
-        $this->assertFalse($valid);
-        $this->assertEquals(
-            'Availability slots must be at least '.AvailabilityService::MINIMUM_SLOT_DURATION_MINUTES.' minutes long.',
-            $message
-        );
+            $this->assertFalse($valid, $case);
+            $this->assertEquals($expectedMessage, $message, $case);
+        }
     }
 
     #[Test]
@@ -68,18 +72,6 @@ class AvailabilityServiceTest extends TestCase
         [$valid] = $this->service->isSlotValid($this->account->id, $start, $end);
 
         $this->assertTrue($valid);
-    }
-
-    #[Test]
-    public function it_returns_false_if_slot_is_in_the_past()
-    {
-        $start = Carbon::parse('2026-04-17 12:00:00');
-        $end = Carbon::parse('2026-04-17 14:00:00');
-
-        [$valid, $message] = $this->service->isSlotValid($this->account->id, $start, $end);
-
-        $this->assertFalse($valid);
-        $this->assertEquals('Availability cannot be in the past.', $message);
     }
 
     #[Test]
@@ -126,52 +118,11 @@ class AvailabilityServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_validates_a_completely_unique_slot()
-    {
-        $start = Carbon::parse('2026-04-20 09:00:00');
-        $end = Carbon::parse('2026-04-20 10:00:00');
-
-        [$valid] = $this->service->isSlotValid($this->account->id, $start, $end);
-
-        $this->assertTrue($valid);
-    }
-
-    #[Test]
-    public function it_allows_the_last_day_of_the_window(): void
-    {
-        $this->assertFalse($this->service->isBeyondFutureWindow(Carbon::parse('2026-05-19 09:00', 'UTC')));
-    }
-
-    #[Test]
-    public function it_refuses_the_day_after_the_window(): void
-    {
-        $this->assertTrue($this->service->isBeyondFutureWindow(Carbon::parse('2026-05-20 09:00', 'UTC')));
-    }
-
-    #[Test]
-    public function it_ignores_the_time_of_day_when_comparing(): void
-    {
-        $this->assertFalse($this->service->isBeyondFutureWindow(Carbon::parse('2026-05-19 23:59', 'UTC')));
-        $this->assertTrue($this->service->isBeyondFutureWindow(Carbon::parse('2026-05-20 00:00', 'UTC')));
-    }
-
-    #[Test]
-    public function it_reports_the_last_allowed_date(): void
+    public function it_ends_the_future_window_on_the_last_allowed_date_regardless_of_time_of_day(): void
     {
         $this->assertSame('2026-05-19', AvailabilityService::lastAllowedDate(Carbon::parse('2026-04-18 12:00', 'UTC'))->toDateString());
-    }
-
-    #[Test]
-    public function it_returns_false_for_a_slot_after_the_window(): void
-    {
-        [$valid, $message] = $this->service->isSlotValid(
-            $this->account->id,
-            Carbon::parse('2026-05-20 18:00:00', 'UTC'),
-            Carbon::parse('2026-05-20 21:00:00', 'UTC'),
-        );
-
-        $this->assertFalse($valid);
-        $this->assertEquals('Availability cannot be more than '.AvailabilityService::MAX_FUTURE_DAYS.' days in the future.', $message);
+        $this->assertFalse($this->service->isBeyondFutureWindow(Carbon::parse('2026-05-19 23:59', 'UTC')));
+        $this->assertTrue($this->service->isBeyondFutureWindow(Carbon::parse('2026-05-20 00:00', 'UTC')));
     }
 
     #[Test]

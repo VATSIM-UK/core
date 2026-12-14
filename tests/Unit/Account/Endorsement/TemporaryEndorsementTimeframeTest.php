@@ -13,7 +13,9 @@ class TemporaryEndorsementTimeframeTest extends TestCase
     public function test_can_detect_time_already_temporarily_endorsed_on_position()
     {
         $position = Position::factory()->create();
-        $account = Account::factory()->create();
+        $account = Account::factory()->createQuietly();
+
+        $this->assertEquals(0, $account->daysSpentTemporarilyEndorsedOn($position));
 
         Model::unguarded(function () use ($position, $account) {
             Endorsement::create([
@@ -38,15 +40,5 @@ class TemporaryEndorsementTimeframeTest extends TestCase
         $result = $account->daysSpentTemporarilyEndorsedOn($position);
 
         $this->assertEquals(8, $result);
-    }
-
-    public function test_detects_when_no_days_on_position()
-    {
-        $position = Position::factory()->create();
-        $account = Account::factory()->create();
-
-        $result = $account->daysSpentTemporarilyEndorsedOn($position);
-
-        $this->assertEquals(0, $result);
     }
 }

@@ -8,9 +8,14 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
+/**
+ * Covers a one-off migration: CI only runs the `migration` group when a change touches database/.
+ */
+#[Group('migration')]
 class PassportClientMigrationTest extends TestCase
 {
     use DatabaseTransactions;

@@ -52,7 +52,7 @@ class WaitingListRetentionChecksServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_marks_a_retention_check_as_expired()
+    public function it_marks_a_retention_check_as_expired_or_used()
     {
         $retentionCheck = WaitingListRetentionCheck::factory()->create([
             'status' => WaitingListRetentionCheck::STATUS_PENDING,
@@ -62,11 +62,7 @@ class WaitingListRetentionChecksServiceTest extends TestCase
 
         $this->assertEquals(WaitingListRetentionCheck::STATUS_EXPIRED, $retentionCheck->status);
         $this->assertNotNull($retentionCheck->removal_actioned_at);
-    }
 
-    #[Test]
-    public function it_marks_a_retention_check_as_used()
-    {
         $retentionCheck = WaitingListRetentionCheck::factory()->create([
             'status' => WaitingListRetentionCheck::STATUS_PENDING,
         ]);

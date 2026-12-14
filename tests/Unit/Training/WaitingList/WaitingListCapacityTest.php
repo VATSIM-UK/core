@@ -23,15 +23,17 @@ class WaitingListCapacityTest extends TestCase
     }
 
     #[Test]
-    public function it_has_no_capacity_limit_by_default()
+    public function it_has_no_capacity_limit_by_default_and_can_set_one()
     {
         $this->assertFalse($this->waitingList->hasCapacityLimit());
         $this->assertNull($this->waitingList->max_capacity);
-    }
 
-    #[Test]
-    public function it_can_set_a_capacity_limit()
-    {
+        $this->waitingList->addToWaitingList(Account::factory()->create(), $this->privacc);
+
+        $this->assertFalse($this->waitingList->isAtCapacity());
+        $this->assertTrue($this->waitingList->hasSpaceAvailable());
+        $this->assertNull($this->waitingList->getRemainingCapacity());
+
         $this->waitingList->update(['max_capacity' => 5]);
 
         $this->assertTrue($this->waitingList->hasCapacityLimit());
@@ -55,45 +57,19 @@ class WaitingListCapacityTest extends TestCase
     }
 
     #[Test]
-    public function it_is_not_at_capacity_when_no_limit_is_set()
-    {
-        // Add many users to a list with no capacity limit
-        for ($i = 0; $i < 10; $i++) {
-            $account = Account::factory()->create();
-            $this->waitingList->addToWaitingList($account, $this->privacc);
-        }
-
-        $this->assertFalse($this->waitingList->isAtCapacity());
-        $this->assertTrue($this->waitingList->hasSpaceAvailable());
-        $this->assertNull($this->waitingList->getRemainingCapacity());
-    }
-
-    #[Test]
-    public function it_is_not_at_capacity_when_below_limit()
-    {
-        $this->waitingList->update(['max_capacity' => 5]);
-
-        // Add 3 users
-        for ($i = 0; $i < 3; $i++) {
-            $account = Account::factory()->create();
-            $this->waitingList->addToWaitingList($account, $this->privacc);
-        }
-
-        $this->assertFalse($this->waitingList->isAtCapacity());
-        $this->assertTrue($this->waitingList->hasSpaceAvailable());
-        $this->assertEquals(2, $this->waitingList->getRemainingCapacity());
-    }
-
-    #[Test]
-    public function it_is_at_capacity_when_limit_is_reached()
+    public function it_is_at_capacity_only_once_the_limit_is_reached()
     {
         $this->waitingList->update(['max_capacity' => 3]);
 
-        // Add exactly 3 users
-        for ($i = 0; $i < 3; $i++) {
-            $account = Account::factory()->create();
-            $this->waitingList->addToWaitingList($account, $this->privacc);
+        for ($i = 0; $i < 2; $i++) {
+            $this->waitingList->addToWaitingList(Account::factory()->create(), $this->privacc);
         }
+
+        $this->assertFalse($this->waitingList->isAtCapacity());
+        $this->assertTrue($this->waitingList->hasSpaceAvailable());
+        $this->assertEquals(1, $this->waitingList->getRemainingCapacity());
+
+        $this->waitingList->addToWaitingList(Account::factory()->create(), $this->privacc);
 
         $this->assertTrue($this->waitingList->isAtCapacity());
         $this->assertFalse($this->waitingList->hasSpaceAvailable());
@@ -153,19 +129,19 @@ class WaitingListCapacityTest extends TestCase
     #[Test]
     public function it_handles_capacity_correctly_when_capacity_is_updated()
     {
-        // Start with no capacity limit and add 5 users
-        for ($i = 0; $i < 5; $i++) {
+        // Start with no capacity limit and add 2 users
+        for ($i = 0; $i < 2; $i++) {
             $account = Account::factory()->create();
             $this->waitingList->addToWaitingList($account, $this->privacc);
         }
 
-        $this->assertEquals(5, $this->waitingList->getCurrentCapacity());
+        $this->assertEquals(2, $this->waitingList->getCurrentCapacity());
         $this->assertFalse($this->waitingList->isAtCapacity());
 
-        // Set capacity limit to 3 (below current count)
-        $this->waitingList->update(['max_capacity' => 3]);
+        // Set capacity limit to 1 (below current count)
+        $this->waitingList->update(['max_capacity' => 1]);
 
-        // List should now be over capacity
+        // List should now be over capacity, with zero (not negative) remaining capacity
         $this->assertTrue($this->waitingList->isAtCapacity());
         $this->assertEquals(0, $this->waitingList->getRemainingCapacity());
 
@@ -173,45 +149,5 @@ class WaitingListCapacityTest extends TestCase
         $account = Account::factory()->create();
         $this->expectException(InvalidArgumentException::class);
         $this->waitingList->addToWaitingList($account, $this->privacc);
-    }
-
-    #[Test]
-    public function it_returns_correct_remaining_capacity()
-    {
-        $this->waitingList->update(['max_capacity' => 10]);
-
-        $this->assertEquals(10, $this->waitingList->getRemainingCapacity());
-
-        // Add 3 users
-        for ($i = 0; $i < 3; $i++) {
-            $account = Account::factory()->create();
-            $this->waitingList->addToWaitingList($account, $this->privacc);
-        }
-
-        $this->assertEquals(7, $this->waitingList->getRemainingCapacity());
-
-        // Add 7 more users to reach capacity
-        for ($i = 0; $i < 7; $i++) {
-            $account = Account::factory()->create();
-            $this->waitingList->addToWaitingList($account, $this->privacc);
-        }
-
-        $this->assertEquals(0, $this->waitingList->getRemainingCapacity());
-    }
-
-    #[Test]
-    public function it_returns_zero_remaining_capacity_when_over_capacity()
-    {
-        // Add 5 users first
-        for ($i = 0; $i < 5; $i++) {
-            $account = Account::factory()->create();
-            $this->waitingList->addToWaitingList($account, $this->privacc);
-        }
-
-        // Then set capacity to 3 (below current count)
-        $this->waitingList->update(['max_capacity' => 3]);
-
-        // Should return 0, not negative
-        $this->assertEquals(0, $this->waitingList->getRemainingCapacity());
     }
 }

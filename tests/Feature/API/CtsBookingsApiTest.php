@@ -69,18 +69,42 @@ class CtsBookingsApiTest extends TestCase
     }
 
     #[Test]
-    public function it_keeps_the_existing_booking_fields(): void
+    public function it_serialises_a_core_booking(): void
     {
         $date = Carbon::today()->addYears(5);
-        $booking = $this->overnightBooking($date);
+        $member = Account::factory()->createQuietly();
+        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
 
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
+        $booking = Booking::factory()->create([
+            'position_id' => $position->id,
+            'member_id' => $member->id,
+            'type' => Booking::TYPE_STANDARD,
+            'starts_at' => $date->copy()->setHour(9),
+            'ends_at' => $date->copy()->setHour(10),
+        ]);
+
+        // Served under /api/bookings.
+        $this->assertSame(url('/api/bookings'), route('api.cts.bookings'));
+        $response = $this->getJson('/api/bookings?date='.$date->toDateString());
 
         $response->assertOk();
+        $bookings = collect($response->json('bookings'));
+        $this->assertCount(1, $bookings);
+        $row = $bookings->first();
+
+        // Never exposes the member field, nor a separate date field.
         $this->assertEqualsCanonicalizing(
             ['id', 'source', 'cts_booking_id', 'position_id', 'position', 'from', 'to', 'type', 'owner'],
-            array_keys(collect($response->json('bookings'))->firstWhere('id', $booking->id)),
+            array_keys($row),
         );
+        $this->assertArrayNotHasKey('member', $row);
+        $this->assertArrayNotHasKey('date', $row);
+
+        $this->assertIsInt($row['id']);
+        $this->assertSame((int) $booking->id, $row['id']);
+        $this->assertSame($date->copy()->setHour(9)->toIso8601String(), $row['from']);
+        $this->assertSame($date->copy()->setHour(10)->toIso8601String(), $row['to']);
+        $this->assertSame((int) $member->id, $row['owner']);
     }
 
     #[Test]
@@ -117,88 +141,6 @@ class CtsBookingsApiTest extends TestCase
     }
 
     #[Test]
-    public function it_never_exposes_the_member_field(): void
-    {
-        $date = Carbon::today()->addYears(5);
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        Booking::factory()->create([
-            'position_id' => $position->id,
-            'starts_at' => $date->copy()->setHour(9),
-            'ends_at' => $date->copy()->setHour(10),
-        ]);
-
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
-
-        $response->assertOk();
-        $bookings = collect($response->json('bookings'));
-
-        $this->assertCount(1, $bookings);
-        $this->assertArrayNotHasKey('member', $bookings->first());
-    }
-
-    #[Test]
-    public function it_is_served_under_api_bookings(): void
-    {
-        $date = Carbon::today()->addYears(5);
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        Booking::factory()->create([
-            'position_id' => $position->id,
-            'starts_at' => $date->copy()->setHour(9),
-            'ends_at' => $date->copy()->setHour(10),
-        ]);
-
-        $response = $this->getJson('/api/bookings?date='.$date->toDateString());
-
-        $response->assertOk();
-        $this->assertCount(1, $response->json('bookings'));
-    }
-
-    #[Test]
-    public function it_sends_the_booking_id_as_an_integer(): void
-    {
-        $date = Carbon::today()->addYears(5);
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        $booking = Booking::factory()->create([
-            'position_id' => $position->id,
-            'starts_at' => $date->copy()->setHour(9),
-            'ends_at' => $date->copy()->setHour(10),
-        ]);
-
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
-
-        $response->assertOk();
-        $row = collect($response->json('bookings'))->first();
-
-        $this->assertIsInt($row['id']);
-        $this->assertSame((int) $booking->id, $row['id']);
-    }
-
-    #[Test]
-    public function it_sends_from_and_to_as_iso_datetimes_without_a_separate_date_field(): void
-    {
-        $date = Carbon::today()->addYears(5);
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        Booking::factory()->create([
-            'position_id' => $position->id,
-            'starts_at' => $date->copy()->setHour(9),
-            'ends_at' => $date->copy()->setHour(10),
-        ]);
-
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
-
-        $response->assertOk();
-        $row = collect($response->json('bookings'))->first();
-
-        $this->assertArrayNotHasKey('date', $row);
-        $this->assertSame($date->copy()->setHour(9)->toIso8601String(), $row['from']);
-        $this->assertSame($date->copy()->setHour(10)->toIso8601String(), $row['to']);
-    }
-
-    #[Test]
     public function it_rolls_the_to_datetime_to_the_next_day_for_overnight_bookings(): void
     {
         $date = Carbon::today()->addYears(5);
@@ -222,32 +164,12 @@ class CtsBookingsApiTest extends TestCase
     }
 
     #[Test]
-    public function it_sets_owner_to_the_member_for_a_standard_booking(): void
+    public function it_sets_owner_to_the_examiner_or_mentor_not_the_student_and_null_for_events(): void
     {
         $date = Carbon::today()->addYears(5);
-        $member = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
+        $student = Account::factory()->createQuietly();
 
-        Booking::factory()->create([
-            'position_id' => $position->id,
-            'member_id' => $member->id,
-            'type' => Booking::TYPE_STANDARD,
-            'starts_at' => $date->copy()->setHour(9),
-            'ends_at' => $date->copy()->setHour(10),
-        ]);
-
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
-        $row = collect($response->json('bookings'))->first();
-
-        $this->assertSame((int) $member->id, $row['owner']);
-    }
-
-    #[Test]
-    public function it_sets_owner_to_the_examiner_not_the_student_for_exam_bookings(): void
-    {
-        $date = Carbon::today()->addYears(5);
-        $student = Account::factory()->create();
-        $examinerAccount = Account::factory()->create();
+        $examinerAccount = Account::factory()->createQuietly();
         $examiner = CtsMember::factory()->forAccount($examinerAccount)->create();
 
         $exam = ExamBooking::factory()->create([
@@ -269,18 +191,7 @@ class CtsBookingsApiTest extends TestCase
             'bookable_id' => $exam->id,
         ]);
 
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
-        $row = collect($response->json('bookings'))->first();
-
-        $this->assertSame((int) $examinerAccount->id, $row['owner']);
-    }
-
-    #[Test]
-    public function it_sets_owner_to_the_mentor_not_the_student_for_mentoring_bookings(): void
-    {
-        $date = Carbon::today()->addYears(5);
-        $student = Account::factory()->create();
-        $mentorAccount = Account::factory()->create();
+        $mentorAccount = Account::factory()->createQuietly();
         $mentor = CtsMember::factory()->forAccount($mentorAccount)->create();
 
         $session = Session::factory()->create([
@@ -289,30 +200,19 @@ class CtsBookingsApiTest extends TestCase
             'position' => 'EGLL_APP',
             'taken' => 1,
             'taken_date' => $date->toDateString(),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
+            'taken_from' => '13:00:00',
+            'taken_to' => '15:00:00',
         ]);
 
         Booking::create([
             'position_id' => null,
             'member_id' => $student->id,
             'type' => Booking::TYPE_MENTORING,
-            'starts_at' => $date->toDateString().' 10:00:00',
-            'ends_at' => $date->toDateString().' 12:00:00',
+            'starts_at' => $date->toDateString().' 13:00:00',
+            'ends_at' => $date->toDateString().' 15:00:00',
             'bookable_type' => Session::class,
             'bookable_id' => $session->id,
         ]);
-
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
-        $row = collect($response->json('bookings'))->first();
-
-        $this->assertSame((int) $mentorAccount->id, $row['owner']);
-    }
-
-    #[Test]
-    public function it_sets_owner_to_null_for_events(): void
-    {
-        $date = Carbon::today()->addYears(5);
 
         CtsEvent::factory()->create([
             'event' => 'Test event',
@@ -322,10 +222,11 @@ class CtsBookingsApiTest extends TestCase
             'gone' => 0,
         ]);
 
-        $response = $this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]));
-        $row = collect($response->json('bookings'))->firstWhere('type', 'EV');
+        $rows = collect($this->getJson(route('api.cts.bookings', ['date' => $date->toDateString()]))->json('bookings'));
 
-        $this->assertNull($row['owner']);
+        $this->assertSame((int) $examinerAccount->id, $rows->firstWhere('type', 'EX')['owner']);
+        $this->assertSame((int) $mentorAccount->id, $rows->firstWhere('type', 'ME')['owner']);
+        $this->assertNull($rows->firstWhere('type', 'EV')['owner']);
     }
 
     private function overnightBooking(Carbon $date): Booking

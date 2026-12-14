@@ -11,7 +11,6 @@ use App\Models\Mship\State;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
@@ -21,8 +20,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
  */
 class ViewTrainingPlaceRestoreIntegrationTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -41,6 +38,7 @@ class ViewTrainingPlaceRestoreIntegrationTest extends BaseTrainingPanelTestCase
         $trainingPlace->delete();
 
         Livewire::test(ViewTrainingPlace::class, ['trainingPlaceId' => $trainingPlace->id])
+            ->assertActionVisible('restoreTrainingPlace')
             ->callAction('restoreTrainingPlace')
             ->assertNotified();
 

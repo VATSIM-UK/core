@@ -96,53 +96,26 @@ class VatsimNetBookingSyncServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_skips_event_bookings(): void
+    public function it_sends_nothing_for_unsyncable_bookings(): void
     {
         Http::fake();
 
-        $booking = Booking::factory()->forEvent()->create();
+        // Event booking
+        $this->service->sync(Booking::factory()->forEvent()->create());
 
-        $this->service->sync($booking);
-
-        Http::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_skips_virtual_positions(): void
-    {
-        Http::fake();
-
-        $position = Position::factory()->create(['virtual' => true]);
-        $booking = Booking::factory()->create([
-            'position_id' => $position->id,
+        // Virtual position
+        $this->service->sync(Booking::factory()->create([
+            'position_id' => Position::factory()->create(['virtual' => true])->id,
             'type' => Booking::TYPE_STANDARD,
-        ]);
+        ]));
 
-        $this->service->sync($booking);
-
-        Http::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_skips_when_there_is_no_position(): void
-    {
-        Http::fake();
-
-        $booking = Booking::factory()->create([
+        // No position
+        $this->service->sync(Booking::factory()->create([
             'position_id' => null,
             'type' => Booking::TYPE_EXAM,
-        ]);
+        ]));
 
-        $this->service->sync($booking);
-
-        Http::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_skips_pilot_training_bookings(): void
-    {
-        Http::fake();
-
+        // Pilot training booking
         $mentor = Account::factory()->create();
         $student = Account::factory()->create();
 
@@ -157,33 +130,14 @@ class VatsimNetBookingSyncServiceTest extends TestCase
 
         $this->assertNull(Position::where('callsign', $session->position)->value('id'));
 
-        $booking = Booking::factory()->forMentoring()->create([
+        $this->service->sync(Booking::factory()->forMentoring()->create([
             'position_id' => null,
             'member_id' => $student->id,
             'bookable_type' => Session::class,
             'bookable_id' => $session->id,
-        ]);
+        ]));
 
-        $this->service->sync($booking);
-
-        Http::assertNothingSent();
-    }
-
-    #[Test]
-    public function it_deletes_by_remote_id(): void
-    {
-        Http::fake(['atc-bookings.vatsim.net/*' => Http::response('', 204)]);
-
-        $this->service->delete(123);
-
-        Http::assertSent(fn ($request) => $request->url() === 'https://atc-bookings.vatsim.net/api/booking/123' && $request->method() === 'DELETE');
-    }
-
-    #[Test]
-    public function it_does_nothing_when_delete_has_no_remote_id(): void
-    {
-        Http::fake();
-
+        // Delete without a remote id
         $this->service->delete(null);
 
         Http::assertNothingSent();

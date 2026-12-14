@@ -51,7 +51,7 @@ class SeminarInvitationNotificationTest extends TestCase
     }
 
     #[Test]
-    public function normal_renders_normal_copy_and_response_buttons(): void
+    public function normal_and_short_notice_render_their_copy_and_response_buttons(): void
     {
         $html = $this->render($this->invitation);
 
@@ -64,11 +64,8 @@ class SeminarInvitationNotificationTest extends TestCase
         $this->assertStringNotContainsString("'short notice' place", $html);
 
         $this->assertButtonsPresent($html);
-    }
 
-    #[Test]
-    public function short_notice_renders_short_notice_copy_and_response_buttons(): void
-    {
+        // Short notice invitations render the short notice copy.
         $this->invitation->update(['is_short_notice' => true]);
 
         $html = $this->render($this->invitation->fresh());

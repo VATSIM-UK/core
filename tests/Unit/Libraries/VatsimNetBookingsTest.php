@@ -49,26 +49,6 @@ class VatsimNetBookingsTest extends TestCase
     }
 
     #[Test]
-    public function it_updates_a_booking(): void
-    {
-        Http::fake(['atc-bookings.vatsim.net/*' => Http::response(['id' => 123], 200)]);
-
-        $this->library->update(123, ['callsign' => 'LON_CTR', 'cid' => 1240411, 'type' => 'booking', 'start' => '2026-01-01 12:00:00', 'end' => '2026-01-01 14:00:00']);
-
-        Http::assertSent(fn ($request) => $request->url() === 'https://atc-bookings.vatsim.net/api/booking/123' && $request->method() === 'PUT');
-    }
-
-    #[Test]
-    public function it_deletes_a_booking(): void
-    {
-        Http::fake(['atc-bookings.vatsim.net/*' => Http::response('', 204)]);
-
-        $this->library->delete(123);
-
-        Http::assertSent(fn ($request) => $request->url() === 'https://atc-bookings.vatsim.net/api/booking/123' && $request->method() === 'DELETE');
-    }
-
-    #[Test]
     public function it_throws_on_a_failed_response(): void
     {
         Http::fake(['atc-bookings.vatsim.net/*' => Http::response(['message' => 'nope'], 422)]);

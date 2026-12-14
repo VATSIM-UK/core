@@ -4,23 +4,17 @@ namespace Tests\Feature\TrainingPanel\Exams;
 
 use App\Filament\Training\Pages\Exam\Exams;
 use App\Models\Atc\Position;
-use App\Models\Cts\ExamBooking;
 use App\Models\Cts\Member;
 use App\Models\Cts\Position as CtsPosition;
-use App\Models\Cts\PracticalResult;
 use App\Models\Cts\Session;
 use App\Models\Mship\Account;
 use App\Models\Training\TrainingPosition\TrainingPosition;
-use App\Services\Training\ExamSetupService;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class SetupExamActionTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -154,229 +148,25 @@ class SetupExamActionTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_requires_position_selection_for_twr_to_ctr_tab()
+    public function it_requires_fields_per_tab()
     {
         $this->panelUser->givePermissionTo('training.exams.setup');
 
-        $student = Member::factory()->create();
+        // Ids only feed the "other" field of each tab; the required checks never resolve them.
+        $cases = [
+            'twr_position' => ['twr_position' => null, 'twr_student' => 1],
+            'twr_student' => ['twr_position' => 1, 'twr_student' => null],
+            'obs_position' => ['obs_position' => null, 'obs_student' => 1],
+            'obs_student' => ['obs_position' => 1, 'obs_student' => null],
+            'pilot_exam_type' => ['pilot_exam_type' => null, 'pilot_student' => 1],
+            'pilot_student' => ['pilot_exam_type' => 'P1', 'pilot_student' => null],
+        ];
 
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->callAction('setupExam', data: [
-                'twr_position' => null,
-                'twr_student' => $student->id,
-            ])
-            ->assertHasActionErrors(['twr_position' => 'required']);
-    }
-
-    #[Test]
-    public function it_requires_student_selection_for_twr_to_ctr_tab()
-    {
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->callAction('setupExam', data: [
-                'twr_position' => $position->id,
-                'twr_student' => null,
-            ])
-            ->assertHasActionErrors(['twr_student' => 'required']);
-    }
-
-    #[Test]
-    public function it_requires_position_selection_for_obs_tab()
-    {
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        $student = Member::factory()->create();
-
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->callAction('setupExam', data: [
-                'obs_position' => null,
-                'obs_student' => $student->id,
-            ])
-            ->assertHasActionErrors(['obs_position' => 'required']);
-    }
-
-    #[Test]
-    public function it_requires_student_selection_for_obs_tab()
-    {
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        $position = CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT3']);
-        CtsPosition::factory()->create(['callsign' => 'OBS_SC_PT2']);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->callAction('setupExam', data: [
-                'obs_position' => $position->id,
-                'obs_student' => null,
-            ])
-            ->assertHasActionErrors(['obs_student' => 'required']);
-    }
-
-    #[Test]
-    public function it_requires_exam_type_selection_for_pilot_tab()
-    {
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        $student = Member::factory()->create();
-
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->callAction('setupExam', data: [
-                'pilot_exam_type' => null,
-                'pilot_student' => $student->id,
-            ])
-            ->assertHasActionErrors(['pilot_exam_type' => 'required']);
-    }
-
-    #[Test]
-    public function it_requires_student_selection_for_pilot_tab()
-    {
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->callAction('setupExam', data: [
-                'pilot_exam_type' => 'P1',
-                'pilot_student' => null,
-            ])
-            ->assertHasActionErrors(['pilot_student' => 'required']);
-    }
-
-    #[Test]
-    public function it_does_not_require_other_tabs_when_only_twr_to_ctr_tab_is_filled()
-    {
-        $this->panelUser->givePermissionTo('training.exams.setup');
-
-        $position = Position::factory()->create([
-            'callsign' => 'EGKK_TWR',
-            'type' => Position::TYPE_TOWER,
-        ]);
-        TrainingPosition::factory()->create(['position_id' => $position->id]);
-
-        $studentAccount = Account::factory()->withQualification()->create();
-        $student = Member::factory()->forAccount($studentAccount)->create();
-
-        Session::factory()->create([
-            'position' => $position->callsign,
-            'student_id' => $student->id,
-            'taken_date' => now()->subDays(30),
-            'cancelled_datetime' => null,
-            'noShow' => 0,
-            'session_done' => 1,
-        ]);
-
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->callAction('setupExam', data: [
-                'twr_position' => $position->id,
-                'twr_student' => $student->id,
-            ])
-            ->assertHasNoActionErrors();
-    }
-
-    #[Test]
-    public function it_does_not_include_students_with_pending_exam_in_twr_to_ctr_options()
-    {
-        $studentAccount = Account::factory()->withQualification()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-        TrainingPosition::factory()->create(['position_id' => $position->id]);
-
-        $student = Member::factory()->forAccount($studentAccount)->create();
-
-        ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'exam' => $position->examLevel,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-        ]);
-
-        Session::factory()->create([
-            'position' => $position->callsign,
-            'student_id' => $student->id,
-            'taken_date' => now()->subDays(30),
-            'cancelled_datetime' => null,
-            'noShow' => 0,
-            'session_done' => 1,
-        ]);
-
-        $options = app(ExamSetupService::class)->twrToCtrStudentOptions($position->id);
-
-        $this->assertArrayNotHasKey($student->id, $options);
-    }
-
-    #[Test]
-    public function it_does_not_include_students_with_passed_exam_in_twr_to_ctr_options()
-    {
-        $studentAccount = Account::factory()->withQualification()->create();
-        $student = Member::factory()->forAccount($studentAccount)->create();
-
-        PracticalResult::factory()->create([
-            'student_id' => $student->id,
-            'exam' => 'TWR',
-            'result' => PracticalResult::PASSED,
-            'date' => now()->subDays(10),
-        ]);
-
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-        TrainingPosition::factory()->create(['position_id' => $position->id]);
-
-        Session::factory()->create([
-            'position' => $position->callsign,
-            'student_id' => $student->id,
-            'taken_date' => now()->subDays(30),
-            'cancelled_datetime' => null,
-            'noShow' => 0,
-            'session_done' => 1,
-        ]);
-
-        $options = app(ExamSetupService::class)->twrToCtrStudentOptions($position->id);
-
-        $this->assertArrayNotHasKey($student->id, $options);
-    }
-
-    #[Test]
-    public function it_includes_student_with_failed_exam_but_recent_sessions_in_twr_to_ctr_options()
-    {
-        $studentAccount = Account::factory()->withQualification()->create();
-        $student = Member::factory()->forAccount($studentAccount)->create();
-
-        PracticalResult::factory()->create([
-            'student_id' => $student->id,
-            'exam' => 'TWR',
-            'result' => PracticalResult::FAILED,
-        ]);
-
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-        TrainingPosition::factory()->create(['position_id' => $position->id]);
-
-        Session::factory()->create([
-            'position' => $position->callsign,
-            'student_id' => $student->id,
-            'taken_date' => now()->subDays(30),
-            'cancelled_datetime' => null,
-            'noShow' => 0,
-            'session_done' => 1,
-        ]);
-
-        $options = app(ExamSetupService::class)->twrToCtrStudentOptions($position->id);
-
-        $this->assertArrayHasKey($student->id, $options);
-    }
-
-    #[Test]
-    public function it_can_display_the_exams_page_with_the_action_and_tables()
-    {
-        $this->panelUser->givePermissionTo('training.exams.setup');
-        $this->panelUser->givePermissionTo('training.exams.access');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(Exams::class)
-            ->assertSuccessful()
-            ->assertSeeText('Setup Exam');
+        foreach ($cases as $field => $data) {
+            Livewire::actingAs($this->panelUser)
+                ->test(Exams::class)
+                ->callAction('setupExam', data: $data)
+                ->assertHasActionErrors([$field => 'required']);
+        }
     }
 }

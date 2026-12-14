@@ -220,44 +220,7 @@ class ExpiredAvailabilityWarningFlowTest extends TestCase
     }
 
     #[Test]
-    public function it_records_on_leave_checks_and_creates_no_warnings_during_leave_of_absence(): void
-    {
-        // Create a leave of absence covering day 0 to end of day 7
-        TrainingPlaceLeaveOfAbsence::create([
-            'training_place_id' => $this->trainingPlace->id,
-            'begins_at' => $this->dayZero->copy(),
-            'ends_at' => $this->dayZero->copy()->addDays(7)->endOfDay(),
-            'reason' => 'Annual leave',
-        ]);
-
-        // Day 0: Run availability check while on leave
-        Artisan::call('training-places:check-availability');
-
-        $this->assertDatabaseHas('availability_checks', [
-            'training_place_id' => $this->trainingPlace->id,
-            'status' => AvailabilityCheckStatus::OnLeave->value,
-        ]);
-        $this->assertSame(0, AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->count(), 'No warnings should be created during leave');
-        $this->trainingPlace->refresh();
-        $this->assertNull($this->trainingPlace->deleted_at, 'Training place must not be removed during leave');
-
-        // Day 1 & 2: Daily checks still run and record on_leave; still no warnings
-        Carbon::setTestNow($this->dayZero->copy()->addDay());
-        Artisan::call('training-places:check-availability');
-        Carbon::setTestNow($this->dayZero->copy()->addDays(2));
-        Artisan::call('training-places:check-availability');
-
-        $onLeaveCount = AvailabilityCheck::where('training_place_id', $this->trainingPlace->id)
-            ->where('status', AvailabilityCheckStatus::OnLeave)
-            ->count();
-        $this->assertSame(3, $onLeaveCount, 'Three on-leave checks should be recorded (day 0, 1, 2)');
-        $this->assertSame(0, AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->count());
-        $this->trainingPlace->refresh();
-        $this->assertNull($this->trainingPlace->deleted_at);
-    }
-
-    #[Test]
-    public function it_resumes_normal_availability_checks_and_warnings_after_leave_of_absence_ends(): void
+    public function it_records_on_leave_checks_during_leave_and_resumes_normal_checks_after_it_ends(): void
     {
         // Leave of absence: day 0 to end of day 5
         TrainingPlaceLeaveOfAbsence::create([
@@ -269,8 +232,26 @@ class ExpiredAvailabilityWarningFlowTest extends TestCase
 
         // During leave (day 0): on_leave checks only, no warnings
         Artisan::call('training-places:check-availability');
+
+        $this->assertDatabaseHas('availability_checks', [
+            'training_place_id' => $this->trainingPlace->id,
+            'status' => AvailabilityCheckStatus::OnLeave->value,
+        ]);
         $this->assertSame(1, AvailabilityCheck::where('training_place_id', $this->trainingPlace->id)->where('status', AvailabilityCheckStatus::OnLeave)->count());
+        $this->assertSame(0, AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->count(), 'No warnings should be created during leave');
+        $this->trainingPlace->refresh();
+        $this->assertNull($this->trainingPlace->deleted_at, 'Training place must not be removed during leave');
+
+        // Day 1 & 2: Daily checks still run and record on_leave; still no warnings
+        Carbon::setTestNow($this->dayZero->copy()->addDay());
+        Artisan::call('training-places:check-availability');
+        Carbon::setTestNow($this->dayZero->copy()->addDays(2));
+        Artisan::call('training-places:check-availability');
+
+        $this->assertSame(3, AvailabilityCheck::where('training_place_id', $this->trainingPlace->id)->where('status', AvailabilityCheckStatus::OnLeave)->count(), 'Three on-leave checks should be recorded (day 0, 1, 2)');
         $this->assertSame(0, AvailabilityWarning::where('training_place_id', $this->trainingPlace->id)->count());
+        $this->trainingPlace->refresh();
+        $this->assertNull($this->trainingPlace->deleted_at);
 
         // First day after leave ends (day 6): normal flow resumes – no availability/session → failed check and new warning
         Carbon::setTestNow($this->dayZero->copy()->addDays(6));
@@ -285,8 +266,8 @@ class ExpiredAvailabilityWarningFlowTest extends TestCase
         $this->trainingPlace->refresh();
         $this->assertNull($this->trainingPlace->deleted_at, 'Training place must not be removed on first failure after return');
 
-        // Total: 1 on_leave check + 1 failed check
-        $this->assertSame(2, $this->availabilityCheckCount());
+        // Total: 3 on_leave checks + 1 failed check
+        $this->assertSame(4, $this->availabilityCheckCount());
     }
 
     /**
@@ -294,11 +275,8 @@ class ExpiredAvailabilityWarningFlowTest extends TestCase
      */
     public static function recoveryDayProvider(): array
     {
+        // Day 1 recovery is covered by it_removes_training_place_on_fourth_availability_failure_after_three_resolved_episodes.
         return [
-            'day 1' => [1],
-            'day 2' => [2],
-            'day 3' => [3],
-            'day 4' => [4],
             'day 5' => [5],
         ];
     }

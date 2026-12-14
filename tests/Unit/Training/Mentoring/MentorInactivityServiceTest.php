@@ -75,41 +75,37 @@ class MentorInactivityServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_flag_a_newly_assigned_mentor_who_has_not_mentored_yet(): void
+    public function it_does_not_flag_mentors_who_are_new_recently_active_or_out_of_scope(): void
     {
-        $mentor = $this->createMentor();
-        $this->assignMentor($mentor, 'S2 Training', ['EGNEW_TWR']);
+        // Newly assigned and has not mentored yet.
+        $newMentor = $this->createMentor();
+        $this->assignMentor($newMentor, 'S2 Training', ['EGNEW_TWR']);
 
-        $this->assertCount(0, $this->service->inactiveMentoringAssignments());
-    }
+        // Regranted recently; older sessions are stale.
+        $regrantedMentor = $this->createMentor();
+        $this->assignMentor($regrantedMentor, 'S2 Training', ['EGREGRA_TWR']);
+        $this->createMentoringSession($regrantedMentor, 'EGREGRA_TWR', now()->subMonths(9));
+        $this->ageMentorAssignment($regrantedMentor, now()->subDay());
 
-    #[Test]
-    public function it_does_not_flag_a_regranted_mentor_whose_older_sessions_are_stale(): void
-    {
-        $mentor = $this->createMentor();
-        $this->assignMentor($mentor, 'S2 Training', ['EGREGRA_TWR']);
-        $this->createMentoringSession($mentor, 'EGREGRA_TWR', now()->subMonths(9));
-        $this->ageMentorAssignment($mentor, now()->subDay());
+        // Assigned within the last six months and has not mentored yet.
+        $graceMentor = $this->createMentor();
+        $this->assignMentor($graceMentor, 'S2 Training', ['EGGRACE_TWR']);
+        $this->ageMentorAssignment($graceMentor, now()->subMonths(5));
 
-        $this->assertCount(0, $this->service->inactiveMentoringAssignments());
-    }
+        // Mentored within the last six months.
+        $activeMentor = $this->createMentor();
+        $this->assignMentor($activeMentor, 'S2 Training', ['EGTEST_TWR']);
+        $this->createMentoringSession($activeMentor, 'EGTEST_TWR', now()->subMonths(5));
 
-    #[Test]
-    public function it_does_not_flag_a_mentor_assigned_within_the_last_six_months_who_has_not_mentored_yet(): void
-    {
-        $mentor = $this->createMentor();
-        $this->assignMentor($mentor, 'S2 Training', ['EGGRACE_TWR']);
-        $this->ageMentorAssignment($mentor, now()->subMonths(5));
+        // The most recent session determines activity.
+        $recentSessionMentor = $this->createMentor();
+        $this->assignMentor($recentSessionMentor, 'S2 Training', ['EGTEST2_TWR']);
+        $this->createMentoringSession($recentSessionMentor, 'EGTEST2_TWR', now()->subMonths(8));
+        $this->createMentoringSession($recentSessionMentor, 'EGTEST2_TWR', now()->subMonth());
 
-        $this->assertCount(0, $this->service->inactiveMentoringAssignments());
-    }
-
-    #[Test]
-    public function it_does_not_flag_a_mentor_who_mentored_within_the_last_six_months(): void
-    {
-        $mentor = $this->createMentor();
-        $this->assignMentor($mentor, 'S2 Training', ['EGTEST_TWR']);
-        $this->createMentoringSession($mentor, 'EGTEST_TWR', now()->subMonths(5));
+        // Pilot training groups are not reviewed.
+        $pilotMentor = $this->createMentor();
+        $this->assignPilotMentor($pilotMentor, 'P1 Training', 'PPL');
 
         $this->assertCount(0, $this->service->inactiveMentoringAssignments());
     }
@@ -130,17 +126,6 @@ class MentorInactivityServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_uses_the_most_recent_session_to_determine_activity(): void
-    {
-        $mentor = $this->createMentor();
-        $this->assignMentor($mentor, 'S2 Training', ['EGTEST_TWR']);
-        $this->createMentoringSession($mentor, 'EGTEST_TWR', now()->subMonths(8));
-        $this->createMentoringSession($mentor, 'EGTEST_TWR', now()->subMonth());
-
-        $this->assertCount(0, $this->service->inactiveMentoringAssignments());
-    }
-
-    #[Test]
     public function it_only_flags_categories_in_which_the_mentor_has_not_mentored(): void
     {
         $mentor = $this->createMentor();
@@ -156,44 +141,27 @@ class MentorInactivityServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_does_not_review_pilot_training_groups(): void
+    public function it_exempts_training_group_instructors_and_other_training_staff(): void
     {
-        $mentor = $this->createMentor();
-        $this->assignPilotMentor($mentor, 'P1 Training', 'PPL');
-
-        $this->assertCount(0, $this->service->inactiveMentoringAssignments());
-    }
-
-    #[Test]
-    public function it_exempts_training_group_instructors(): void
-    {
-        $mentor = $this->createMentor();
-        $this->assignMentor($mentor, 'S3 Training', ['EGTEST_APP']);
-
-        $this->ageMentorAssignment($mentor, now()->subMonths(6)->subDay());
+        $instructor = $this->createMentor();
+        $this->assignMentor($instructor, 'S3 Training', ['EGTEST_APP']);
+        $this->ageMentorAssignment($instructor, now()->subMonths(6)->subDay());
 
         Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-        $mentor->assignRole('ATC APP Instructor');
+        $instructor->assignRole('ATC APP Instructor');
 
-        $this->assertCount(0, $this->service->inactiveMentoringAssignments());
-    }
-
-    #[Test]
-    public function it_exempts_other_training_staff_roles(): void
-    {
-        $mentor = $this->createMentor();
-        $this->assignMentor($mentor, 'S2 Training', ['EGTEST_TWR']);
-
-        $this->ageMentorAssignment($mentor, now()->subMonths(6)->subDay());
+        $director = $this->createMentor();
+        $this->assignMentor($director, 'S2 Training', ['EGTEST_TWR']);
+        $this->ageMentorAssignment($director, now()->subMonths(6)->subDay());
 
         Role::firstOrCreate(['name' => 'ATC Training Director', 'guard_name' => 'web']);
-        $mentor->assignRole('ATC Training Director');
+        $director->assignRole('ATC Training Director');
 
         $this->assertCount(0, $this->service->inactiveMentoringAssignments());
     }
 
     #[Test]
-    public function it_removes_permissions_and_notifies_inactive_mentors(): void
+    public function it_removes_permissions_and_notifies_only_inactive_non_exempt_mentors(): void
     {
         $mentor = $this->createMentor();
         $position = $this->assignMentor($mentor, 'S2 Training', ['EGREM_TWR']);
@@ -203,6 +171,17 @@ class MentorInactivityServiceTest extends TestCase
             ->where('member_id', $mentor->member->id)
             ->where('status', PositionValidationStatusEnum::Mentor->value)
             ->firstOrFail();
+
+        $activeMentor = $this->createMentor();
+        $activePosition = $this->assignMentor($activeMentor, 'S2 Training', ['EGACTIVE_TWR']);
+        $this->createMentoringSession($activeMentor, 'EGACTIVE_TWR', now()->subMonth());
+
+        $exemptMentor = $this->createMentor();
+        $exemptPosition = $this->assignMentor($exemptMentor, 'S3 Training', ['EGSTAFF_APP']);
+        $this->ageMentorAssignment($exemptMentor, now()->subMonths(6)->subDay());
+
+        Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
+        $exemptMentor->assignRole('ATC APP Instructor');
 
         $this->service->removeInactiveMentoringPermissions();
 
@@ -226,44 +205,20 @@ class MentorInactivityServiceTest extends TestCase
                 return in_array('mail', $channels, true);
             },
         );
-    }
 
-    #[Test]
-    public function it_does_not_remove_permissions_or_notify_active_mentors(): void
-    {
-        $mentor = $this->createMentor();
-        $position = $this->assignMentor($mentor, 'S2 Training', ['EGACTIVE_TWR']);
-        $this->createMentoringSession($mentor, 'EGACTIVE_TWR', now()->subMonth());
-
-        $this->service->removeInactiveMentoringPermissions();
-
+        // Active mentors keep their permissions and are not notified.
         $this->assertDatabaseHas('mentor_training_positions', [
-            'account_id' => $mentor->id,
-            'mentorable_id' => $position->id,
+            'account_id' => $activeMentor->id,
+            'mentorable_id' => $activePosition->id,
         ]);
+        Notification::assertNotSentTo($activeMentor, MentoringPermissionsRemovedForInactivityNotification::class);
 
-        Notification::assertNotSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
-    }
-
-    #[Test]
-    public function it_does_not_remove_permissions_from_exempt_staff(): void
-    {
-        $mentor = $this->createMentor();
-        $position = $this->assignMentor($mentor, 'S3 Training', ['EGSTAFF_APP']);
-
-        $this->ageMentorAssignment($mentor, now()->subMonths(6)->subDay());
-
-        Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-        $mentor->assignRole('ATC APP Instructor');
-
-        $this->service->removeInactiveMentoringPermissions();
-
+        // Exempt staff keep their permissions and are not notified.
         $this->assertDatabaseHas('mentor_training_positions', [
-            'account_id' => $mentor->id,
-            'mentorable_id' => $position->id,
+            'account_id' => $exemptMentor->id,
+            'mentorable_id' => $exemptPosition->id,
         ]);
-
-        Notification::assertNotSentTo($mentor, MentoringPermissionsRemovedForInactivityNotification::class);
+        Notification::assertNotSentTo($exemptMentor, MentoringPermissionsRemovedForInactivityNotification::class);
     }
 
     /**

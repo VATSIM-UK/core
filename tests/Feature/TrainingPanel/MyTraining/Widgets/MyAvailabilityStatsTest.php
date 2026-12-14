@@ -9,15 +9,12 @@ use App\Models\Cts\Member;
 use App\Models\Mship\Account;
 use App\Models\Training\Availability;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class MyAvailabilityStatsTest extends TestCase
 {
-    use DatabaseTransactions;
-
     protected Account $user;
 
     protected Member $member;
@@ -33,8 +30,13 @@ class MyAvailabilityStatsTest extends TestCase
     }
 
     #[Test]
-    public function it_shows_zero_stats_when_no_availability_exists(): void
+    public function it_shows_zero_stats_when_the_member_has_no_availability_of_their_own(): void
     {
+        $otherAccount = Account::factory()->createQuietly();
+        Member::factory()->forAccount($otherAccount)->create();
+
+        Availability::factory()->forAccount($otherAccount->id)->onDate('2026-06-01')->timeRange('12:00:00', '15:00:00')->create();
+
         Livewire::actingAs($this->user)
             ->test(MyAvailabilityStats::class)
             ->assertSee('Upcoming Slots')
@@ -44,23 +46,13 @@ class MyAvailabilityStatsTest extends TestCase
     }
 
     #[Test]
-    public function it_calculates_stats_for_future_slots_correctly(): void
+    public function it_calculates_stats_for_upcoming_slots_including_later_today_but_excluding_past_slots(): void
     {
         Availability::factory()->forAccount($this->user->id)->onDate('2026-05-11')->timeRange('18:00:00', '20:00:00')->create();
 
         Availability::factory()->forAccount($this->user->id)->onDate('2026-05-12')->timeRange('10:00:00', '11:30:00')->create();
 
-        Livewire::actingAs($this->user)
-            ->test(MyAvailabilityStats::class)
-            ->assertSee('Upcoming Slots')
-            ->assertSee('2')
-            ->assertSee('Total Availability')
-            ->assertSee('3.5 Hours');
-    }
-
-    #[Test]
-    public function it_includes_slots_happening_later_today_but_excludes_past_slots(): void
-    {
+        // Earlier today (past) and later today (upcoming).
         Availability::factory()->forAccount($this->user->id)->onDate('2026-05-10')->timeRange('08:00:00', '10:00:00')->create();
 
         Availability::factory()->forAccount($this->user->id)->onDate('2026-05-10')->timeRange('14:00:00', '16:00:00')->create();
@@ -68,21 +60,8 @@ class MyAvailabilityStatsTest extends TestCase
         Livewire::actingAs($this->user)
             ->test(MyAvailabilityStats::class)
             ->assertSee('Upcoming Slots')
-            ->assertSee('1')
+            ->assertSee('3')
             ->assertSee('Total Availability')
-            ->assertSee('2 Hours');
-    }
-
-    #[Test]
-    public function it_ignores_availability_for_other_members(): void
-    {
-        $otherAccount = Account::factory()->createQuietly();
-        $otherMember = Member::factory()->forAccount($otherAccount)->create();
-
-        Availability::factory()->forAccount($otherAccount->id)->onDate('2026-06-01')->timeRange('12:00:00', '15:00:00')->create();
-
-        Livewire::actingAs($this->user)
-            ->test(MyAvailabilityStats::class)
-            ->assertSee('0 Hours');
+            ->assertSee('5.5 Hours');
     }
 }

@@ -17,18 +17,14 @@ class ValidationTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_returns400_when_position_not_supplied()
+    public function it_returns_an_error_when_the_position_is_missing_or_unknown()
     {
         $this->call('GET', route('api.validations'), ['position' => ''])
             ->assertStatus(400)
             ->assertJsonStructure([
                 'status', 'message',
             ]);
-    }
 
-    #[Test]
-    public function it_returns404_when_position_does_not_exist()
-    {
         $this->call('GET', route('api.validations'), ['position' => 'EGKK'])
             ->assertStatus(404)
             ->assertJsonStructure([

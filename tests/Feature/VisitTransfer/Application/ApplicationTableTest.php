@@ -21,16 +21,6 @@ class ApplicationTableTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function it_loads_if_user_has_basic_access()
-    {
-        $this->adminUser->givePermissionTo('vt.application.view.*');
-
-        Livewire::actingAs($this->adminUser)
-            ->test(ListVisitTransferApplications::class)
-            ->assertSuccessful();
-    }
-
-    #[Test]
     public function it_does_not_load_if_user_lacks_basic_access()
     {
         Livewire::actingAs($this->adminUser)
@@ -53,7 +43,7 @@ class ApplicationTableTest extends BaseAdminTestCase
         }
     }
 
-    public function test_visiting_applications_are_listed_in_table()
+    public function test_only_visiting_applications_are_listed_when_visiting_type_selected()
     {
         $this->adminUser->givePermissionTo('vt.application.view.*');
 
@@ -61,24 +51,11 @@ class ApplicationTableTest extends BaseAdminTestCase
             ->test(ListVisitTransferApplications::class, ['type' => Application::TYPE_VISIT])
             ->assertSuccessful();
 
-        $applications = Application::where('type', Application::TYPE_VISIT)->get();
-
-        foreach ($applications as $application) {
+        foreach (Application::where('type', Application::TYPE_VISIT)->get() as $application) {
             $component->assertSee($application->cid);
         }
-    }
 
-    public function test_transfer_applications_are_hidden_when_visiting_type_selected()
-    {
-        $this->adminUser->givePermissionTo('vt.application.view.*');
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ListVisitTransferApplications::class, ['type' => Application::TYPE_VISIT])
-            ->assertSuccessful();
-
-        $applications = Application::where('type', Application::TYPE_TRANSFER)->get();
-
-        foreach ($applications as $application) {
+        foreach (Application::where('type', Application::TYPE_TRANSFER)->get() as $application) {
             $component->assertDontSee($application->public_id);
         }
     }

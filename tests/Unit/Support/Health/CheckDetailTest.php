@@ -21,16 +21,14 @@ class CheckDetailTest extends TestCase
     }
 
     #[Test]
-    public function it_uses_the_horizon_summary(): void
+    public function it_uses_the_summary_or_status_for_other_checks(): void
     {
+        // it uses the horizon summary
         $this->assertSame('running', CheckDetail::for(StoredCheckResult::make(name: 'horizon', status: 'ok', shortSummary: 'Running')));
         $this->assertSame('paused', CheckDetail::for(StoredCheckResult::make(name: 'horizon', status: 'warning', shortSummary: 'Paused')));
         $this->assertSame('not running', CheckDetail::for(StoredCheckResult::make(name: 'horizon', status: 'failed', shortSummary: 'Not running')));
-    }
 
-    #[Test]
-    public function it_reports_disk_usage_as_a_percentage(): void
-    {
+        // it reports disk usage as a percentage
         $result = StoredCheckResult::make(
             name: 'disk',
             status: 'warning',
@@ -39,6 +37,13 @@ class CheckDetailTest extends TestCase
         );
 
         $this->assertSame('78% used', CheckDetail::for($result));
+
+        // it uses the scheduled tasks summary
+        $this->assertSame('all ok', CheckDetail::for(StoredCheckResult::make(name: 'scheduled_tasks', status: 'ok', shortSummary: 'all ok')));
+        $this->assertSame('2 failed: a, b', CheckDetail::for(StoredCheckResult::make(name: 'scheduled_tasks', status: 'failed', shortSummary: '2 failed: a, b')));
+
+        // it falls back to the status for unknown checks
+        $this->assertSame('failed', CheckDetail::for(StoredCheckResult::make(name: 'something_new', status: 'failed')));
     }
 
     #[Test]
@@ -57,13 +62,6 @@ class CheckDetailTest extends TestCase
     }
 
     #[Test]
-    public function it_uses_the_scheduled_tasks_summary(): void
-    {
-        $this->assertSame('all ok', CheckDetail::for(StoredCheckResult::make(name: 'scheduled_tasks', status: 'ok', shortSummary: 'all ok')));
-        $this->assertSame('2 failed: a, b', CheckDetail::for(StoredCheckResult::make(name: 'scheduled_tasks', status: 'failed', shortSummary: '2 failed: a, b')));
-    }
-
-    #[Test]
     public function it_reports_no_heartbeat_when_the_cache_store_is_unreachable(): void
     {
         config([
@@ -72,11 +70,5 @@ class CheckDetailTest extends TestCase
         ]);
 
         $this->assertSame('no heartbeat yet', CheckDetail::for(StoredCheckResult::make(name: 'schedule', status: 'failed')));
-    }
-
-    #[Test]
-    public function it_falls_back_to_the_status_for_unknown_checks(): void
-    {
-        $this->assertSame('failed', CheckDetail::for(StoredCheckResult::make(name: 'something_new', status: 'failed')));
     }
 }

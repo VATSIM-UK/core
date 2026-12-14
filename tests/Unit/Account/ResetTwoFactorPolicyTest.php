@@ -9,40 +9,21 @@ use Tests\TestCase;
 class ResetTwoFactorPolicyTest extends TestCase
 {
     #[Test]
-    public function it_denies_reset_without_the_permission(): void
+    public function it_requires_the_reset_permission_and_the_self_permission_for_self_reset(): void
     {
         $actor = Account::factory()->create();
         $subject = Account::factory()->create();
 
-        $this->assertFalse($actor->can('resetTwoFactor', $subject));
-    }
+        $this->assertFalse($actor->can('resetTwoFactor', $subject), 'Denied without the permission');
 
-    #[Test]
-    public function it_allows_reset_with_the_reset_two_factor_permission(): void
-    {
-        $actor = Account::factory()->create();
         $actor->givePermissionTo('account.reset-two-factor.*');
-        $subject = Account::factory()->create();
+        $actor = $actor->fresh();
 
-        $this->assertTrue($actor->fresh()->can('resetTwoFactor', $subject));
-    }
+        $this->assertTrue($actor->can('resetTwoFactor', $subject), 'Allowed with the reset-two-factor permission');
+        $this->assertFalse($actor->can('resetTwoFactor', $actor), 'Self reset denied without the self permission');
 
-    #[Test]
-    public function it_denies_self_reset_without_the_self_permission(): void
-    {
-        $actor = Account::factory()->create();
-        $actor->givePermissionTo('account.reset-two-factor.*');
-
-        $this->assertFalse($actor->fresh()->can('resetTwoFactor', $actor));
-    }
-
-    #[Test]
-    public function it_allows_self_reset_with_the_self_permission(): void
-    {
-        $actor = Account::factory()->create();
-        $actor->givePermissionTo('account.reset-two-factor.*');
         $actor->givePermissionTo('account.self');
 
-        $this->assertTrue($actor->fresh()->can('resetTwoFactor', $actor));
+        $this->assertTrue($actor->fresh()->can('resetTwoFactor', $actor), 'Self reset allowed with the self permission');
     }
 }

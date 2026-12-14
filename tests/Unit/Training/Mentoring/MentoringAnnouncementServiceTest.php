@@ -41,46 +41,22 @@ class MentoringAnnouncementServiceTest extends TestCase
     }
 
     #[Test]
-    public function it_disallows_posting_announcements_for_filed_sessions(): void
+    public function it_only_allows_the_assigned_mentor_to_post_for_upcoming_open_sessions(): void
     {
-        $session = $this->makeSession(['filed' => now()]);
-        $this->assertFalse($this->makeService()->canPostAnnouncement($session, 100));
-    }
+        $service = $this->makeService();
 
-    #[Test]
-    public function it_disallows_posting_announcements_for_cancelled_sessions(): void
-    {
-        $session = $this->makeSession(['cancelled_datetime' => now()]);
-        $this->assertFalse($this->makeService()->canPostAnnouncement($session, 100));
-    }
-
-    #[Test]
-    public function it_disallows_posting_announcements_for_past_sessions(): void
-    {
-        $session = $this->makeSession([
+        $this->assertFalse($service->canPostAnnouncement($this->makeSession(['filed' => now()]), 100));
+        $this->assertFalse($service->canPostAnnouncement($this->makeSession(['cancelled_datetime' => now()]), 100));
+        $this->assertFalse($service->canPostAnnouncement($this->makeSession([
             'taken_date' => now()->subDay()->format('Y-m-d'),
             'taken_from' => '12:00:00',
-        ]);
-
-        $this->assertFalse($this->makeService()->canPostAnnouncement($session, 100));
+        ]), 100));
+        $this->assertFalse($service->canPostAnnouncement($this->makeSession(['mentor_id' => 100]), 999));
+        $this->assertTrue($service->canPostAnnouncement($this->makeSession(['mentor_id' => 100]), 100));
     }
 
     #[Test]
-    public function it_disallows_posting_announcements_for_non_mentors(): void
-    {
-        $session = $this->makeSession(['mentor_id' => 100]);
-        $this->assertFalse($this->makeService()->canPostAnnouncement($session, 999));
-    }
-
-    #[Test]
-    public function it_allows_posting_announcements_for_the_assigned_mentor(): void
-    {
-        $session = $this->makeSession(['mentor_id' => 100]);
-        $this->assertTrue($this->makeService()->canPostAnnouncement($session, 100));
-    }
-
-    #[Test]
-    public function it_builds_atc_message_with_no_mentions_and_no_notes(): void
+    public function it_builds_atc_message_with_selected_mentions_notes_and_timestamps(): void
     {
         config()->set('training.discord.mentoring_pilot_role_id', '111');
         config()->set('training.discord.mentoring_controller_role_id', '222');
@@ -95,22 +71,26 @@ class MentoringAnnouncementServiceTest extends TestCase
         $this->assertStringNotContainsString('<@&111>', $message);
         $this->assertStringNotContainsString('<@&222>', $message);
         $this->assertStringNotContainsString('**Notes:**', $message);
-    }
 
-    #[Test]
-    public function it_builds_atc_message_with_mentions_and_notes(): void
-    {
-        config()->set('training.discord.mentoring_pilot_role_id', '111');
-        config()->set('training.discord.mentoring_controller_role_id', '222');
-
-        $service = $this->makeService($this->makeAtcPermissionService());
-        $session = $this->makeSession(['position' => 'EGPH_TWR', 'taken_date' => '2026-01-11', 'taken_from' => '12:00:00']);
+        $unix = CarbonImmutable::parse('2026-01-11 12:00:00')->utc()->getTimestamp();
+        $this->assertStringContainsString("<t:{$unix}:F>", $message);
+        $this->assertStringContainsString("<t:{$unix}:R>", $message);
 
         $message = $service->buildMessage($session, ['ping_pilot' => true, 'ping_controller' => true, 'notes' => '  Some notes here  ']);
 
         $this->assertStringContainsString('<@&111>', $message);
         $this->assertStringContainsString('<@&222>', $message);
         $this->assertStringContainsString("**Notes:**\nSome notes here", $message);
+
+        $message = $service->buildMessage($this->makeSession(), ['ping_pilot' => true, 'ping_controller' => false, 'notes' => '']);
+
+        $this->assertStringContainsString('<@&111>', $message);
+        $this->assertStringNotContainsString('<@&222>', $message);
+
+        $message = $service->buildMessage($this->makeSession(), ['ping_pilot' => false, 'ping_controller' => true, 'notes' => '']);
+
+        $this->assertStringNotContainsString('<@&111>', $message);
+        $this->assertStringContainsString('<@&222>', $message);
     }
 
     #[Test]
@@ -125,50 +105,6 @@ class MentoringAnnouncementServiceTest extends TestCase
 
         $this->assertStringContainsString('Pilot Mentoring Session', $message);
         $this->assertStringNotContainsString('ATC Mentoring Session', $message);
-    }
-
-    #[Test]
-    public function it_includes_discord_timestamps_in_the_message(): void
-    {
-        $service = $this->makeService($this->makeAtcPermissionService());
-        $session = $this->makeSession(['taken_date' => '2026-01-11', 'taken_from' => '12:00:00']);
-
-        $unix = CarbonImmutable::parse('2026-01-11 12:00:00')->utc()->getTimestamp();
-
-        $message = $service->buildMessage($session, ['ping_pilot' => false, 'ping_controller' => false, 'notes' => '']);
-
-        $this->assertStringContainsString("<t:{$unix}:F>", $message);
-        $this->assertStringContainsString("<t:{$unix}:R>", $message);
-    }
-
-    #[Test]
-    public function it_only_pings_pilot_role_when_only_pilot_selected(): void
-    {
-        config()->set('training.discord.mentoring_pilot_role_id', '111');
-        config()->set('training.discord.mentoring_controller_role_id', '222');
-
-        $message = $this->makeService($this->makeAtcPermissionService())->buildMessage(
-            $this->makeSession(),
-            ['ping_pilot' => true, 'ping_controller' => false, 'notes' => ''],
-        );
-
-        $this->assertStringContainsString('<@&111>', $message);
-        $this->assertStringNotContainsString('<@&222>', $message);
-    }
-
-    #[Test]
-    public function it_only_pings_controller_role_when_only_controller_selected(): void
-    {
-        config()->set('training.discord.mentoring_pilot_role_id', '111');
-        config()->set('training.discord.mentoring_controller_role_id', '222');
-
-        $message = $this->makeService($this->makeAtcPermissionService())->buildMessage(
-            $this->makeSession(),
-            ['ping_pilot' => false, 'ping_controller' => true, 'notes' => ''],
-        );
-
-        $this->assertStringNotContainsString('<@&111>', $message);
-        $this->assertStringContainsString('<@&222>', $message);
     }
 
     #[Test]

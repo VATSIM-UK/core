@@ -23,10 +23,13 @@ class CalendarUidParityTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function the_exam_email_and_feed_share_a_uid(): void
+    public function the_exam_and_mentoring_emails_share_a_uid_with_the_feed(): void
     {
         $studentAccount = Account::factory()->create();
         $student = CtsMember::factory()->forAccount($studentAccount)->create();
+
+        $mentorAccount = Account::factory()->create();
+        $mentor = CtsMember::factory()->forAccount($mentorAccount)->create();
 
         $exam = ExamBooking::factory()->create([
             'student_id' => $student->id,
@@ -44,22 +47,6 @@ class CalendarUidParityTest extends TestCase
             'bookable_type' => ExamBooking::class,
             'bookable_id' => $exam->id,
         ]);
-
-        $mail = (new ExamAcceptedStudentNotification($exam))->toMail($studentAccount);
-        $feed = app(BookingCalendarFeedService::class)->forAccount($studentAccount);
-
-        $this->assertSame('exam-'.$exam->id.'@vatsim.uk', $this->uidFrom($mail->rawAttachments[0]['data']));
-        $this->assertSame($this->uidFrom($mail->rawAttachments[0]['data']), $this->uidFrom($feed));
-    }
-
-    #[Test]
-    public function the_mentoring_email_and_feed_share_a_uid(): void
-    {
-        $studentAccount = Account::factory()->create();
-        $student = CtsMember::factory()->forAccount($studentAccount)->create();
-
-        $mentorAccount = Account::factory()->create();
-        $mentor = CtsMember::factory()->forAccount($mentorAccount)->create();
 
         $session = Session::factory()->create([
             'student_id' => $student->id,
@@ -80,11 +67,17 @@ class CalendarUidParityTest extends TestCase
             'bookable_id' => $session->id,
         ]);
 
-        $mail = (new MentoringSessionAcceptedStudentNotification($session))->toMail($studentAccount);
-        $feed = app(BookingCalendarFeedService::class)->forAccount($studentAccount);
+        $examMail = (new ExamAcceptedStudentNotification($exam))->toMail($studentAccount);
+        $mentoringMail = (new MentoringSessionAcceptedStudentNotification($session))->toMail($studentAccount);
+        $feedUids = $this->uidsFrom(app(BookingCalendarFeedService::class)->forAccount($studentAccount));
 
-        $this->assertSame('session-'.$session->id.'@vatsim.uk', $this->uidFrom($mail->rawAttachments[0]['data']));
-        $this->assertSame($this->uidFrom($mail->rawAttachments[0]['data']), $this->uidFrom($feed));
+        $examUid = $this->uidFrom($examMail->rawAttachments[0]['data']);
+        $mentoringUid = $this->uidFrom($mentoringMail->rawAttachments[0]['data']);
+
+        $this->assertSame('exam-'.$exam->id.'@vatsim.uk', $examUid);
+        $this->assertSame('session-'.$session->id.'@vatsim.uk', $mentoringUid);
+        $this->assertContains($examUid, $feedUids);
+        $this->assertContains($mentoringUid, $feedUids);
     }
 
     #[Test]
@@ -137,6 +130,16 @@ class CalendarUidParityTest extends TestCase
         preg_match('/^UID:([^\r\n]+)/m', str_replace("\r\n ", '', $ics), $matches);
 
         return $matches[1] ?? null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function uidsFrom(string $ics): array
+    {
+        preg_match_all('/^UID:([^\r\n]+)/m', str_replace("\r\n ", '', $ics), $matches);
+
+        return $matches[1];
     }
 
     private function sequenceFrom(string $ics): ?int

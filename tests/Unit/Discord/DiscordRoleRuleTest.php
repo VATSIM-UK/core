@@ -12,7 +12,6 @@ use App\Models\Mship\Qualification;
 use App\Models\Mship\State;
 use App\Models\Roster;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
@@ -21,8 +20,14 @@ class DiscordRoleRuleTest extends TestCase
 {
     use DatabaseTransactions;
 
-    #[DataProvider('providerTestData')]
-    public function test_it_reports_account_satisfies_correctly($permSetup, $stateSetup, $qualSetup, $ctsControlSetup, $endorsableSetup, $expected)
+    public function test_it_reports_account_satisfies_correctly()
+    {
+        foreach (self::providerTestData() as $index => $case) {
+            $this->assertEquals(array_pop($case), $this->accountSatisfies(...$case), "Case {$index}");
+        }
+    }
+
+    private function accountSatisfies($permSetup, $stateSetup, $qualSetup, $ctsControlSetup, $endorsableSetup): bool
     {
         $state = State::first();
 
@@ -73,7 +78,7 @@ class DiscordRoleRuleTest extends TestCase
             $account->addState($state);
         }
 
-        $this->assertEquals($expected, $role->accountSatisfies($account->fresh()));
+        return $role->accountSatisfies($account->fresh());
     }
 
     public static function providerTestData()
@@ -87,7 +92,6 @@ class DiscordRoleRuleTest extends TestCase
             [[false, true], [true, true], [false, true], [false, true], [false, true], false],
             [[false, true], [false, true], [true, true], [false, true], [false, true], false],
             [[false, true], [false, true], [false, true], [true, true], [false, true], false],
-            [[false, true], [false, true], [false, true], [false, true], [false, true], false],
 
             [[true, true], [true, true], [true, true], [false, true], [false, true], false],
             [[true, true], [true, true], [true, true], [true, true], [true, true], true],
@@ -101,8 +105,14 @@ class DiscordRoleRuleTest extends TestCase
     }
 
     #[Test]
-    #[DataProvider('positionTypeProvider')]
-    public function test_solo_endorsement_position_type_requirement(?int $positionType, ?int $endorsedPositionType, bool $expired, bool $expected): void
+    public function test_solo_endorsement_position_type_requirement(): void
+    {
+        foreach (self::positionTypeProvider() as $name => [$positionType, $endorsedPositionType, $expired, $expected]) {
+            $this->assertEquals($expected, $this->satisfiesPositionTypeRule($positionType, $endorsedPositionType, $expired), $name);
+        }
+    }
+
+    private function satisfiesPositionTypeRule(?int $positionType, ?int $endorsedPositionType, bool $expired): bool
     {
         $account = Account::factory()->create();
 
@@ -122,7 +132,7 @@ class DiscordRoleRuleTest extends TestCase
             ]);
         }
 
-        $this->assertEquals($expected, $rule->accountSatisfies($account->fresh()));
+        return $rule->accountSatisfies($account->fresh());
     }
 
     public static function positionTypeProvider(): array

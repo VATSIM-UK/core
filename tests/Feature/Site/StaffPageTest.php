@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Site;
 
+use App\Events\Mship\Roles\RoleAssigned;
 use App\Models\Mship\Account;
 use App\Models\Mship\RoleStaffPosition;
+use Illuminate\Support\Facades\Event;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -15,6 +17,9 @@ class StaffPageTest extends TestCase
     #[Test]
     public function it_lists_atc_training_pilot_training_technology_and_community_positions_from_roles(): void
     {
+        // Role syncs to external services are not under test here.
+        Event::fake([RoleAssigned::class]);
+
         $ada = $this->member('Ada', 'Arkley', 'Addie');
         $eve = $this->member('Eve', 'Shared');
         $ben = $this->member('Ben', 'Team');

@@ -6,20 +6,20 @@ use App\Filament\Training\Pages\MyTraining\MyAvailability;
 use App\Models\Cts\Member;
 use App\Models\Mship\Account;
 use App\Models\Training\Availability;
+use App\Models\Training\TrainingPlace\AvailabilityLogEntry;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MyAvailabilityFormTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $studentAccount;
 
     protected Member $studentMember;
+
+    protected TrainingPlace $place;
 
     protected function setUp(): void
     {
@@ -34,37 +34,24 @@ class MyAvailabilityFormTest extends BaseTrainingPanelTestCase
 
         $this->studentAccount->givePermissionTo('training.access');
 
-        TrainingPlace::factory()->createQuietly([
+        $this->place = TrainingPlace::factory()->createQuietly([
             'account_id' => $this->studentAccount->id,
         ]);
     }
 
     #[Test]
-    public function it_only_shows_availability_for_the_authenticated_member(): void
-    {
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate(now()->addDay()->toDateString())->timeRange('19:00:00', '21:00:00')->create();
-
-        $otherAccount = Account::factory()->create();
-        $otherMember = Member::factory()->recycle($otherAccount)->create(['cid' => $otherAccount->id]);
-
-        Availability::factory()->forAccount($otherAccount->id)->onDate(now()->addDays(2)->toDateString())->timeRange('19:30:00', '21:30:00')->create();
-
-        $component = Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('mode', 'form')
-            ->assertSuccessful();
-
-        $this->assertCount(1, $component->instance()->getTable()->getRecords());
-    }
-
-    #[Test]
-    public function it_only_shows_future_availability_slots(): void
+    public function it_only_shows_future_availability_for_the_authenticated_member(): void
     {
         Availability::factory()->forAccount($this->studentAccount->id)->onDate(now()->subDay()->toDateString())->timeRange('19:00:00', '21:00:00')->create();
 
         Availability::factory()->forAccount($this->studentAccount->id)->onDate(now()->toDateString())->timeRange('09:00:00', '11:00:00')->create();
 
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate(now()->addDay()->toDateString())->timeRange('19:30:00', '21:30:00')->create();
+        Availability::factory()->forAccount($this->studentAccount->id)->onDate(now()->addDay()->toDateString())->timeRange('19:00:00', '21:00:00')->create();
+
+        $otherAccount = Account::factory()->create();
+        Member::factory()->recycle($otherAccount)->create(['cid' => $otherAccount->id]);
+
+        Availability::factory()->forAccount($otherAccount->id)->onDate(now()->addDays(2)->toDateString())->timeRange('19:30:00', '21:30:00')->create();
 
         $component = Livewire::actingAs($this->studentAccount)
             ->test(MyAvailability::class)
@@ -78,8 +65,12 @@ class MyAvailabilityFormTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_adds_a_single_availability_slot(): void
+    public function it_adds_a_single_availability_slot_and_logs_it_to_every_active_training_place(): void
     {
+        $secondPlace = TrainingPlace::factory()->createQuietly([
+            'account_id' => $this->studentAccount->id,
+        ]);
+
         $tomorrow = now()->addDay()->toDateString();
 
         Livewire::actingAs($this->studentAccount)
@@ -90,7 +81,20 @@ class MyAvailabilityFormTest extends BaseTrainingPanelTestCase
             ->set('slotData.to', '21:00')
             ->call('create');
 
-        $this->assertCount(1, Availability::where('account_id', $this->studentAccount->id)->get());
+        $availability = Availability::where('account_id', $this->studentAccount->id)->sole();
+
+        $this->assertEquals("{$tomorrow} 18:00:00", $availability->getRawOriginal('starts_at'));
+        $this->assertEquals("{$tomorrow} 21:00:00", $availability->getRawOriginal('ends_at'));
+
+        $entry = AvailabilityLogEntry::where('training_place_id', $this->place->id)->sole();
+
+        $this->assertSame('added', $entry->event->value);
+        $this->assertSame("{$tomorrow} 18:00:00", $entry->slot_from->format('Y-m-d H:i:s'));
+        $this->assertSame("{$tomorrow} 21:00:00", $entry->slot_to->format('Y-m-d H:i:s'));
+        $this->assertNull($entry->superseded_at);
+
+        $this->assertSame(2, AvailabilityLogEntry::where('slot_from', "{$tomorrow} 18:00:00")->count());
+        $this->assertSame(1, AvailabilityLogEntry::where('training_place_id', $secondPlace->id)->count());
     }
 
     #[Test]
@@ -128,11 +132,20 @@ class MyAvailabilityFormTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_merges_a_new_slot_that_overlaps_an_existing_one(): void
+    public function it_merges_a_new_slot_that_overlaps_an_existing_one_and_logs_a_merged_version(): void
     {
         $date = now()->addDay()->toDateString();
 
         Availability::factory()->forAccount($this->studentAccount->id)->onDate($date)->timeRange('18:00:00', '20:00:00')->create();
+
+        $added = AvailabilityLogEntry::factory()->create([
+            'training_place_id' => $this->place->id,
+            'event' => 'added',
+            'slot_from' => "{$date} 18:00:00",
+            'slot_to' => "{$date} 20:00:00",
+            'created_at' => now()->subDay(),
+            'superseded_at' => null,
+        ]);
 
         Livewire::actingAs($this->studentAccount)
             ->test(MyAvailability::class)
@@ -147,72 +160,60 @@ class MyAvailabilityFormTest extends BaseTrainingPanelTestCase
         $this->assertCount(1, $slots, 'Should have merged into one slot, not created a second');
         $this->assertEquals("{$date} 18:00:00", $slots->first()->getRawOriginal('starts_at'));
         $this->assertEquals("{$date} 21:00:00", $slots->first()->getRawOriginal('ends_at'));
+
+        $merged = AvailabilityLogEntry::where('training_place_id', $this->place->id)
+            ->where('event', 'merged')
+            ->sole();
+
+        $this->assertNotNull($added->fresh()->superseded_at);
+        $this->assertSame("{$date} 18:00:00", $merged->slot_from->format('Y-m-d H:i:s'));
+        $this->assertSame("{$date} 21:00:00", $merged->slot_to->format('Y-m-d H:i:s'));
+        $this->assertSame(
+            $added->fresh()->superseded_at->format('Y-m-d H:i:s'),
+            $merged->created_at->format('Y-m-d H:i:s'),
+            'Shared timestamp invariant broken.',
+        );
     }
 
     #[Test]
-    public function it_expands_an_existing_slot_when_new_slot_starts_earlier(): void
+    public function it_merges_overlapping_form_input(): void
     {
-        $date = now()->addDay()->toDateString();
+        $startsEarlier = now()->addDay()->toDateString();
+        $endsLater = now()->addDays(2)->toDateString();
+        $contained = now()->addDays(3)->toDateString();
+        $bridging = now()->addDays(4)->toDateString();
 
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate($date)->timeRange('19:00:00', '21:00:00')->create();
+        Availability::factory()->forAccount($this->studentAccount->id)->onDate($startsEarlier)->timeRange('19:00:00', '21:00:00')->create();
+        Availability::factory()->forAccount($this->studentAccount->id)->onDate($endsLater)->timeRange('17:00:00', '19:00:00')->create();
+        Availability::factory()->forAccount($this->studentAccount->id)->onDate($contained)->timeRange('17:00:00', '22:00:00')->create();
+        foreach ([['17:00:00', '18:30:00'], ['20:00:00', '22:00:00']] as [$from, $to]) {
+            Availability::factory()->forAccount($this->studentAccount->id)->onDate($bridging)->timeRange($from, $to)->create();
+        }
 
-        Livewire::actingAs($this->studentAccount)
+        $component = Livewire::actingAs($this->studentAccount)
             ->test(MyAvailability::class)
-            ->set('mode', 'form')
-            ->set('slotData.date_range', ['start' => $date, 'end' => $date])
-            ->set('slotData.from', '17:00')
-            ->set('slotData.to', '20:00')
-            ->call('create');
+            ->set('mode', 'form');
 
-        $slots = Availability::where('account_id', $this->studentAccount->id)->get();
+        $cases = [
+            'starts earlier' => [$startsEarlier, '17:00', '20:00', '17:00:00', '21:00:00'],
+            'ends later' => [$endsLater, '18:00', '22:00', '17:00:00', '22:00:00'],
+            'fully contained' => [$contained, '18:00', '21:00', '17:00:00', '22:00:00'],
+            'bridges two slots' => [$bridging, '18:00', '21:00', '17:00:00', '22:00:00'],
+        ];
 
-        $this->assertCount(1, $slots);
-        $this->assertEquals("{$date} 17:00:00", $slots->first()->getRawOriginal('starts_at'));
-        $this->assertEquals("{$date} 21:00:00", $slots->first()->getRawOriginal('ends_at'));
-    }
+        foreach ($cases as $case => [$date, $from, $to, $expectedStart, $expectedEnd]) {
+            $component
+                ->set('slotData.date_range', ['start' => $date, 'end' => $date])
+                ->set('slotData.from', $from)
+                ->set('slotData.to', $to)
+                ->call('create');
 
-    #[Test]
-    public function it_expands_an_existing_slot_when_new_slot_ends_later(): void
-    {
-        $date = now()->addDay()->toDateString();
+            $slots = Availability::where('account_id', $this->studentAccount->id)->whereDate('starts_at', $date)->get();
 
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate($date)->timeRange('17:00:00', '19:00:00')->create();
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('mode', 'form')
-            ->set('slotData.date_range', ['start' => $date, 'end' => $date])
-            ->set('slotData.from', '18:00')
-            ->set('slotData.to', '22:00')
-            ->call('create');
-
-        $slots = Availability::where('account_id', $this->studentAccount->id)->get();
-
-        $this->assertCount(1, $slots);
-        $this->assertEquals("{$date} 17:00:00", $slots->first()->getRawOriginal('starts_at'));
-        $this->assertEquals("{$date} 22:00:00", $slots->first()->getRawOriginal('ends_at'));
-    }
-
-    #[Test]
-    public function it_does_not_duplicate_when_new_slot_is_fully_contained_within_existing(): void
-    {
-        $date = now()->addDay()->toDateString();
-
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate($date)->timeRange('17:00:00', '22:00:00')->create();
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('mode', 'form')
-            ->set('slotData.date_range', ['start' => $date, 'end' => $date])
-            ->set('slotData.from', '18:00')
-            ->set('slotData.to', '21:00')
-            ->call('create');
-
-        $slots = Availability::where('account_id', $this->studentAccount->id)->get();
-
-        $this->assertCount(1, $slots);
-        $this->assertEquals("{$date} 17:00:00", $slots->first()->getRawOriginal('starts_at'));
-        $this->assertEquals("{$date} 22:00:00", $slots->first()->getRawOriginal('ends_at'));
+            $this->assertCount(1, $slots, $case);
+            $this->assertEquals("{$date} {$expectedStart}", $slots->first()->getRawOriginal('starts_at'), $case);
+            $this->assertEquals("{$date} {$expectedEnd}", $slots->first()->getRawOriginal('ends_at'), $case);
+        }
     }
 
     #[Test]
@@ -235,49 +236,6 @@ class MyAvailabilityFormTest extends BaseTrainingPanelTestCase
 
         $this->assertCount(1, Availability::where('account_id', $this->studentAccount->id)->get());
         $this->assertCount(1, Availability::where('account_id', $otherAccount->id)->get());
-    }
-
-    #[Test]
-    public function it_stores_times_as_utc(): void
-    {
-        $date = now()->addDay()->toDateString();
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('mode', 'form')
-            ->set('slotData.date_range', ['start' => $date, 'end' => $date])
-            ->set('slotData.from', '12:00')
-            ->set('slotData.to', '14:00')
-            ->call('create');
-
-        $availability = Availability::where('account_id', $this->studentAccount->id)->first();
-
-        $this->assertNotNull($availability);
-        $this->assertEquals("{$date} 12:00:00", $availability->getRawOriginal('starts_at'));
-        $this->assertEquals("{$date} 14:00:00", $availability->getRawOriginal('ends_at'));
-    }
-
-    #[Test]
-    public function it_merges_a_new_slot_that_bridges_two_existing_ones_into_one(): void
-    {
-        $date = now()->addDay()->toDateString();
-
-        foreach ([['17:00:00', '18:30:00'], ['20:00:00', '22:00:00']] as [$from, $to]) {
-            Availability::factory()->forAccount($this->studentAccount->id)->onDate($date)->timeRange($from, $to)->create();
-        }
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->set('mode', 'form')
-            ->set('slotData.date_range', ['start' => $date, 'end' => $date])
-            ->set('slotData.from', '18:00')
-            ->set('slotData.to', '21:00')
-            ->call('create');
-
-        $slot = Availability::where('account_id', $this->studentAccount->id)->sole();
-
-        $this->assertEquals("{$date} 17:00:00", $slot->getRawOriginal('starts_at'));
-        $this->assertEquals("{$date} 22:00:00", $slot->getRawOriginal('ends_at'));
     }
 
     #[Test]

@@ -56,26 +56,21 @@ class TrainingPlaceOfferRescindedNotificationTest extends TestCase
     }
 
     #[Test]
-    public function it_sends_via_mail_channel(): void
+    public function it_generates_the_rescinded_mail_message(): void
     {
+        // it sends via mail channel
         $notification = new TrainingPlaceOfferRescinded($this->offer, $this->reason);
         $channels = $notification->via($this->account);
 
         $this->assertContains('mail', $channels);
-    }
 
-    #[Test]
-    public function it_generates_mail_message_with_correct_view(): void
-    {
+        // it generates mail message with correct view
         $notification = new TrainingPlaceOfferRescinded($this->offer, $this->reason);
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals('emails.training.training_place_offer_rescinded', $mailMessage->view);
-    }
 
-    #[Test]
-    public function it_generates_mail_message_with_correct_view_data_keys(): void
-    {
+        // it generates mail message with correct view data keys
         $notification = new TrainingPlaceOfferRescinded($this->offer, $this->reason);
 
         $mailMessage = $notification->toMail($this->account);

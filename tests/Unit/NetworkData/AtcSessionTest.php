@@ -12,15 +12,6 @@ class AtcSessionTest extends TestCase
 {
     use DatabaseTransactions;
 
-    private $atcSession;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->atcSession = factory(Atc::class)->create();
-    }
-
     #[Test]
     public function it_returns_a_message_for_a_facility()
     {
@@ -62,19 +53,14 @@ class AtcSessionTest extends TestCase
     {
         tap(factory(Atc::class)->create(['callsign' => 'EGGD_APP']), function ($model) {
             $this->assertEquals(true, $model->uk_session);
+
+            // Only UK sessions are returned on the relationship
+            factory(Atc::class)->create(['callsign' => 'LFMN_APP', 'account_id' => $model->account_id]);
+            $this->assertCount(1, Account::find($model->account_id)->networkDataAtcUk()->get());
         });
 
         tap(factory(Atc::class)->create(['callsign' => 'EISN_CTR']), function ($model) {
             $this->assertEquals(false, $model->uk_session);
-        });
-    }
-
-    #[Test]
-    public function it_only_returns_uk_session_data_on_relationship()
-    {
-        tap(factory(Atc::class)->create(['callsign' => 'EGGD_APP']), function ($model) {
-            factory(Atc::class)->create(['callsign' => 'LFMN_APP', 'account_id' => $model->account_id]);
-            $this->assertCount(1, Account::find($model->account_id)->networkDataAtcUk()->get());
         });
     }
 }

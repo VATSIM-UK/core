@@ -54,7 +54,7 @@ class ActionFourthAvailabilityFailureRemovalTest extends TestCase
     }
 
     #[Test]
-    public function it_removes_training_place_and_marks_warning_expired(): void
+    public function it_removes_training_place_marks_warning_expired_and_sends_fourth_failure_notification(): void
     {
         $scenario = $this->createFourthFailureScenario();
 
@@ -65,15 +65,6 @@ class ActionFourthAvailabilityFailureRemovalTest extends TestCase
         $scenario['warning']->refresh();
         $this->assertEquals('expired', $scenario['warning']->status);
         $this->assertNotNull($scenario['warning']->removal_actioned_at);
-    }
-
-    #[Test]
-    public function it_sends_fourth_failure_notification_to_account(): void
-    {
-        $scenario = $this->createFourthFailureScenario();
-
-        $job = new ActionFourthAvailabilityFailureRemoval($scenario['warning']);
-        $job->handle();
 
         Notification::assertSentTo(
             $scenario['account'],

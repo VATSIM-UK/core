@@ -28,6 +28,13 @@ class RenewTest extends TestCase
         return $account;
     }
 
+    private function mockUkcp(): void
+    {
+        $this->mock(UKCP::class)
+            ->shouldReceive('getUnreadNotificationsForUser')
+            ->andReturn([]);
+    }
+
     private function createAtcSession(Account $account, Carbon $disconnectedAt, int $minutesDuration = 30): Atc
     {
         $atc = Atc::create([
@@ -45,89 +52,53 @@ class RenewTest extends TestCase
         return $atc;
     }
 
-    public function test_redirects_when_already_on_roster()
+    public function test_redirects_when_already_on_roster_not_division_state_or_no_controller_rating()
     {
-        $account = $this->createEligibleAccount();
-        Roster::create(['account_id' => $account->id]);
+        $this->mockUkcp();
 
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
+        $onRoster = $this->createEligibleAccount();
+        Roster::create(['account_id' => $onRoster->id]);
 
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->assertRedirect(route('site.roster.index'));
+        $visiting = Account::factory()->create();
+        $visiting->addState(State::findByCode('VISITING'));
+        $visiting->addQualification(Qualification::code('S2')->first());
+
+        $unrated = Account::factory()->create();
+        $unrated->addState(State::findByCode('DIVISION'));
+
+        foreach ([$onRoster, $visiting, $unrated] as $account) {
+            Livewire::actingAs($account)
+                ->test(Renew::class)
+                ->assertRedirect(route('site.roster.index'));
+        }
     }
 
-    public function test_redirects_when_not_division_state()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('VISITING'));
-        $account->addQualification(Qualification::code('S2')->first());
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->assertRedirect(route('site.roster.index'));
-    }
-
-    public function test_redirects_when_no_controller_rating()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->assertRedirect(route('site.roster.index'));
-    }
-
-    public function test_mounts_with_page_one()
+    public function test_mounts_with_page_one_but_cannot_proceed_with_no_connection_history()
     {
         $account = $this->createEligibleAccount();
 
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
+        $this->mockUkcp();
 
         Livewire::actingAs($account)
             ->test(Renew::class)
-            ->assertSet('page', 1);
-    }
-
-    public function test_cannot_proceed_with_no_connection_history()
-    {
-        $account = $this->createEligibleAccount();
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
+            ->assertSet('page', 1)
             ->call('nextPage')
             ->assertForbidden();
     }
 
-    public function test_reactivate_creates_roster_record()
+    public function test_first_time_joiner_sees_last_logon_proceeds_and_reactivates()
     {
         $account = $this->createEligibleAccount();
 
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
+        $this->mockUkcp();
 
         $this->createAtcSession($account, Carbon::now()->subMonths(6));
 
         Livewire::actingAs($account)
             ->test(Renew::class)
+            ->assertSee('last controlling session was')
             ->call('nextPage')
+            ->assertSet('page', 2)
             ->call('reactivate')
             ->assertRedirect(route('site.roster.index'));
 
@@ -149,57 +120,27 @@ class RenewTest extends TestCase
             ->assertSee('cannot automatically reactivate');
     }
 
-    public function test_shows_last_logon_on_first_page()
-    {
-        $account = $this->createEligibleAccount();
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
-
-        $this->createAtcSession($account, Carbon::now()->subMonths(6));
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->assertSee('last controlling session was');
-    }
-
-    public function test_shows_notification_count()
-    {
-        $account = $this->createEligibleAccount();
-        $this->createAtcSession($account, Carbon::now()->subMonths(6));
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([
-                ['id' => 1, 'title' => 'Change 1', 'body' => 'Body 1', 'link' => null],
-            ]);
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->assertSee('You have 1 notifications to read.');
-    }
-
-    public function test_mark_notification_read_removes_it_from_the_list()
+    public function test_shows_notification_count_and_marking_one_read_removes_it()
     {
         $account = $this->createEligibleAccount();
         $this->createAtcSession($account, Carbon::now()->subMonths(6));
 
         $this->mock(UKCP::class, function ($mock) {
             $mock->shouldReceive('getUnreadNotificationsForUser')->andReturn([
-                ['id' => 7, 'title' => 'Change', 'body' => 'Body', 'link' => null],
+                ['id' => 7, 'title' => 'Change 1', 'body' => 'Body 1', 'link' => null],
             ]);
             $mock->shouldReceive('markNotificationReadForUser')->once()->andReturn(true);
         });
 
         Livewire::actingAs($account)
             ->test(Renew::class)
+            ->assertSee('You have 1 notifications to read.')
             ->assertSet('notifications', fn ($notifications) => $notifications->has(7))
             ->call('markNotificationRead', 7)
             ->assertSet('notifications', fn ($notifications) => ! $notifications->has(7));
     }
 
-    public function test_cannot_proceed_when_previous_removal_and_no_hours_in_last_two_quarters()
+    public function test_shows_quarter_failure_and_cannot_proceed_when_previous_removal_and_no_hours_in_last_two_quarters()
     {
         $account = $this->createEligibleAccount();
 
@@ -210,107 +151,46 @@ class RenewTest extends TestCase
             'created_at' => Carbon::now()->subMonths(9),
         ]);
 
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
+        $this->mockUkcp();
 
         $this->createAtcSession($account, Carbon::now()->subMonths(15));
 
         Livewire::actingAs($account)
             ->test(Renew::class)
+            ->assertSee('minimum controlling requirements')
             ->call('nextPage')
             ->assertForbidden();
     }
 
-    public function test_can_proceed_when_previous_removal_and_met_hours_in_last_quarter()
+    public function test_can_proceed_when_previous_removal_and_met_hours_in_either_of_the_last_two_quarters()
     {
-        $account = $this->createEligibleAccount();
-
-        RosterHistory::create([
-            'account_id' => $account->id,
-            'original_created_at' => Carbon::now()->subMonths(12),
-            'original_updated_at' => Carbon::now()->subMonths(12),
-        ]);
-
-        $currentQuarterStart = Carbon::now()->copy()->startOfQuarter();
-        $lastQuarterStart = $currentQuarterStart->copy()->subMonths(3);
-
-        $sessionTime = $lastQuarterStart->copy()->addWeeks(4)->addHours(12);
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
-
-        $this->createAtcSession($account, $sessionTime, 180);
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->call('nextPage')
-            ->assertSet('page', 2);
-    }
-
-    public function test_can_proceed_when_previous_removal_and_met_hours_in_prior_quarter_only()
-    {
-        $account = $this->createEligibleAccount();
-
-        RosterHistory::create([
-            'account_id' => $account->id,
-            'original_created_at' => Carbon::now()->subMonths(12),
-            'original_updated_at' => Carbon::now()->subMonths(12),
-        ]);
+        $this->mockUkcp();
 
         $currentQuarterStart = Carbon::now()->copy()->startOfQuarter();
 
-        $sessionTime = $currentQuarterStart->copy()->subMonths(5)->addWeeks(2)->addHours(12);
+        $sessionTimes = [
+            // Last quarter.
+            $currentQuarterStart->copy()->subMonths(3)->addWeeks(4)->addHours(12),
+            // Prior quarter only.
+            $currentQuarterStart->copy()->subMonths(5)->addWeeks(2)->addHours(12),
+        ];
 
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
+        foreach ($sessionTimes as $sessionTime) {
+            $account = $this->createEligibleAccount();
 
-        $this->createAtcSession($account, $sessionTime, 180);
+            RosterHistory::create([
+                'account_id' => $account->id,
+                'original_created_at' => Carbon::now()->subMonths(12),
+                'original_updated_at' => Carbon::now()->subMonths(12),
+            ]);
 
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->call('nextPage')
-            ->assertSet('page', 2);
-    }
+            $this->createAtcSession($account, $sessionTime, 180);
 
-    public function test_shows_quarter_failure_message_when_no_hours_in_last_two_quarters()
-    {
-        $account = $this->createEligibleAccount();
-
-        RosterHistory::create([
-            'account_id' => $account->id,
-            'original_created_at' => Carbon::now()->subMonths(12),
-            'original_updated_at' => Carbon::now()->subMonths(12),
-            'created_at' => Carbon::now()->subMonths(9),
-        ]);
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
-
-        $this->createAtcSession($account, Carbon::now()->subMonths(15));
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->assertSee('minimum controlling requirements');
-    }
-
-    public function test_first_time_joiner_not_blocked_by_quarter_check()
-    {
-        $account = $this->createEligibleAccount();
-
-        $this->mock(UKCP::class)
-            ->shouldReceive('getUnreadNotificationsForUser')
-            ->andReturn([]);
-
-        $this->createAtcSession($account, Carbon::now()->subMonths(6));
-
-        Livewire::actingAs($account)
-            ->test(Renew::class)
-            ->call('nextPage')
-            ->assertSet('page', 2);
+            Livewire::actingAs($account)
+                ->test(Renew::class)
+                ->call('nextPage')
+                ->assertSet('page', 2);
+        }
     }
 
     public function test_can_proceed_when_the_latest_session_is_still_open()

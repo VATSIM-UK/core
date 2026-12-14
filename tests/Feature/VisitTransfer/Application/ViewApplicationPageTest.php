@@ -23,18 +23,8 @@ class ViewApplicationPageTest extends BaseAdminTestCase
 
         $this->adminUser->givePermissionTo('vt.application.view.*');
 
-        // by deafult it uses team = atc
-        $facility = Facility::factory()->create();
         $this->application = Application::factory()->transfer()->create();
 
-    }
-
-    #[Test]
-    public function it_loads_if_user_has_basic_access()
-    {
-        Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful();
     }
 
     #[Test]
@@ -46,241 +36,87 @@ class ViewApplicationPageTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function it_displays_act_application_details()
+    public function it_displays_transfer_and_visiting_application_details()
     {
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful();
+        foreach ([$this->application, Application::factory()->visit()->create()] as $application) {
+            $component = Livewire::actingAs($this->adminUser)
+                ->test(ViewVisitTransferApplication::class, ['record' => $application->id])
+                ->assertSuccessful();
 
-        $component->assertSee($this->application->public_id);
-        $component->assertSee($this->application->account->full_name);
-        $component->assertSee($this->application->type_string);
-        $component->assertSee($this->application->facility->name);
-        $component->assertSee($this->application->status_string);
+            $component->assertSee($application->public_id);
+            $component->assertSee($application->account->full_name);
+            $component->assertSee($application->type_string);
+            $component->assertSee($application->facility->name);
+            $component->assertSee($application->status_string);
+        }
     }
 
     #[Test]
-    public function it_displays_visiting_application_details()
+    public function it_shows_the_accept_action_only_with_permission_passed_checks_and_an_acceptable_status()
     {
-        $application = Application::factory()->visit()->create();
+        $this->updateApplication(['check_outcome_90_day' => VTCheckStatus::Passed, 'check_outcome_50_hours' => VTCheckStatus::Passed]);
+        $this->mountPage()->assertActionHidden('accept');
 
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $application->id])
-            ->assertSuccessful();
-
-        $component->assertSee($application->public_id);
-        $component->assertSee($application->account->full_name);
-        $component->assertSee($application->type_string);
-        $component->assertSee($application->facility->name);
-        $component->assertSee($application->status_string);
-    }
-
-    #[Test]
-    public function it_shows_accept_action_if_user_can_accept()
-    {
         $this->adminUser->givePermissionTo('vt.application.accept.*');
+        $this->mountPage()->assertActionVisible('accept');
 
-        $this->application->check_outcome_90_day = VTCheckStatus::Passed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Passed;
-        $this->application->save();
+        $this->updateApplication(['check_outcome_90_day' => VTCheckStatus::Failed]);
+        $this->mountPage()->assertActionHidden('accept');
 
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionVisible('accept');
-
+        $this->updateApplication(['check_outcome_90_day' => VTCheckStatus::Passed, 'status' => Application::STATUS_IN_PROGRESS]);
+        $this->mountPage()->assertActionHidden('accept');
     }
 
     #[Test]
-    public function it_hides_accept_action_if_user_cannot_accept_due_permission()
+    public function it_shows_the_reject_action_only_with_permission_and_a_rejectable_status()
     {
-        $this->application->check_outcome_90_day = VTCheckStatus::Passed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Passed;
-        $this->application->save();
+        $this->mountPage()->assertActionHidden('reject');
 
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('accept');
-
-    }
-
-    #[Test]
-    public function it_hides_accept_action_if_user_cannot_accept_due_hour_checks()
-    {
-        $this->adminUser->givePermissionTo('vt.application.accept.*');
-
-        $this->application->check_outcome_90_day = VTCheckStatus::Failed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Passed;
-        $this->application->save();
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('accept');
-
-    }
-
-    #[Test]
-    public function it_hides_accept_action_if_user_cannot_accept_due_status_check()
-    {
-        $this->adminUser->givePermissionTo('vt.application.accept.*');
-
-        $this->application->check_outcome_90_day = VTCheckStatus::Passed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Passed;
-        $this->application->status = Application::STATUS_IN_PROGRESS;
-        $this->application->save();
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('accept');
-
-    }
-
-    #[Test]
-    public function it_shows_reject_action_if_user_can_reject()
-    {
         $this->adminUser->givePermissionTo('vt.application.reject.*');
+        $this->updateApplication(['check_outcome_90_day' => VTCheckStatus::Failed, 'check_outcome_50_hours' => VTCheckStatus::Failed]);
+        $this->mountPage()->assertActionVisible('reject');
 
-        $this->application->check_outcome_90_day = VTCheckStatus::Failed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Failed;
-        $this->application->save();
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionVisible('reject');
+        $this->updateApplication(['status' => Application::STATUS_WITHDRAWN]);
+        $this->mountPage()->assertActionHidden('reject');
     }
 
     #[Test]
-    public function it_hides_reject_action_if_user_cannot_reject_due_permission()
+    public function it_shows_the_complete_action_only_with_permission_for_accepted_applications()
     {
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('reject');
-    }
+        $this->updateApplication(['status' => Application::STATUS_ACCEPTED]);
+        $this->mountPage()->assertActionHidden('complete');
 
-    #[Test]
-    public function it_hides_reject_action_if_user_cannot_reject_due_status()
-    {
-        $this->adminUser->givePermissionTo('vt.application.reject.*');
-        $this->application->status = Application::STATUS_WITHDRAWN;
-        $this->application->save();
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('reject');
-    }
-
-    #[Test]
-    public function it_shows_complete_action_if_user_can_complete()
-    {
         $this->adminUser->givePermissionTo('vt.application.complete.*');
-        $this->application->status = Application::STATUS_ACCEPTED;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionVisible('complete');
+        $this->mountPage()->assertActionVisible('complete');
+
+        $this->updateApplication(['status' => Application::STATUS_SUBMITTED]);
+        $this->mountPage()->assertActionHidden('complete');
     }
 
     #[Test]
-    public function it_hides_complete_action_if_user_cannot_complete_due_permission()
+    public function it_shows_the_cancel_action_only_with_permission_for_accepted_applications()
     {
-        $this->application->status = Application::STATUS_ACCEPTED;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('complete');
-    }
+        $this->updateApplication(['status' => Application::STATUS_ACCEPTED]);
+        $this->mountPage()->assertActionHidden('cancel');
 
-    #[Test]
-    public function it_hides_complete_action_if_user_cannot_complete_due_status()
-    {
-        $this->adminUser->givePermissionTo('vt.application.complete.*');
-        $this->application->status = Application::STATUS_SUBMITTED;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('complete');
-    }
-
-    #[Test]
-    public function it_shows_cancel_action_if_user_can_cancel()
-    {
         $this->adminUser->givePermissionTo('vt.application.cancel.*');
-        $this->application->status = Application::STATUS_ACCEPTED;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionVisible('cancel');
+        $this->mountPage()->assertActionVisible('cancel');
+
+        $this->updateApplication(['status' => Application::STATUS_SUBMITTED]);
+        $this->mountPage()->assertActionHidden('cancel');
     }
 
     #[Test]
-    public function it_hides_cancel_action_if_user_cannot_cancel_due_permission()
+    public function it_shows_the_override_checks_action_only_with_accept_permission_and_failed_checks()
     {
-        $this->application->status = Application::STATUS_ACCEPTED;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('cancel');
-    }
+        $this->updateApplication(['check_outcome_90_day' => VTCheckStatus::Failed, 'check_outcome_50_hours' => VTCheckStatus::Failed]);
+        $this->mountPage()->assertActionHidden('override_checks');
 
-    #[Test]
-    public function it_hides_cancel_action_if_user_cannot_cancel_due_status()
-    {
-        $this->adminUser->givePermissionTo('vt.application.cancel.*');
-        $this->application->status = Application::STATUS_SUBMITTED;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('cancel');
-    }
-
-    #[Test]
-    public function it_shows_override_checks_action_if_user_can_override_checks()
-    {
         $this->adminUser->givePermissionTo('vt.application.accept.*');
-        $this->application->check_outcome_90_day = VTCheckStatus::Failed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Failed;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionVisible('override_checks');
-    }
+        $this->mountPage()->assertActionVisible('override_checks');
 
-    #[Test]
-    public function it_hides_override_checks_action_if_user_cannot_override_checks_due_permission()
-    {
-        $this->application->check_outcome_90_day = VTCheckStatus::Failed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Failed;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('override_checks');
-    }
-
-    #[Test]
-    public function it_hides_override_checks_action_if_user_cannot_override_checks_due_checks()
-    {
-        $this->adminUser->givePermissionTo('vt.application.accept.*');
-        $this->application->check_outcome_90_day = VTCheckStatus::Passed;
-        $this->application->check_outcome_50_hours = VTCheckStatus::Passed;
-        $this->application->save();
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('override_checks');
+        $this->updateApplication(['check_outcome_90_day' => VTCheckStatus::Passed, 'check_outcome_50_hours' => VTCheckStatus::Passed]);
+        $this->mountPage()->assertActionHidden('override_checks');
     }
 
     #[Test]
@@ -350,43 +186,14 @@ class ViewApplicationPageTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function it_shows_reopen_for_review_action_if_user_can_reopen()
+    public function it_hides_the_reopen_for_review_action_without_permission_or_when_not_rejected()
     {
+        $this->updateApplication(['status' => Application::STATUS_REJECTED]);
+        $this->mountPage()->assertActionHidden('reopen_for_review');
+
         $this->adminUser->givePermissionTo('vt.application.accept.*');
-
-        $this->application->status = Application::STATUS_REJECTED;
-        $this->application->save();
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionVisible('reopen_for_review');
-    }
-
-    #[Test]
-    public function it_hides_reopen_for_review_action_without_permission()
-    {
-        $this->application->status = Application::STATUS_REJECTED;
-        $this->application->save();
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('reopen_for_review');
-    }
-
-    #[Test]
-    public function it_hides_reopen_for_review_action_when_application_is_not_rejected()
-    {
-        $this->adminUser->givePermissionTo('vt.application.accept.*');
-
-        $this->application->status = Application::STATUS_SUBMITTED;
-        $this->application->save();
-
-        $component = Livewire::actingAs($this->adminUser)
-            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
-            ->assertSuccessful()
-            ->assertActionHidden('reopen_for_review');
+        $this->updateApplication(['status' => Application::STATUS_SUBMITTED]);
+        $this->mountPage()->assertActionHidden('reopen_for_review');
     }
 
     #[Test]
@@ -512,5 +319,17 @@ class ViewApplicationPageTest extends BaseAdminTestCase
             $newFacility->id,
             $this->application->facility_id,
         );
+    }
+
+    private function updateApplication(array $attributes): void
+    {
+        $this->application->forceFill($attributes)->save();
+    }
+
+    private function mountPage()
+    {
+        return Livewire::actingAs($this->adminUser)
+            ->test(ViewVisitTransferApplication::class, ['record' => $this->application->id])
+            ->assertSuccessful();
     }
 }

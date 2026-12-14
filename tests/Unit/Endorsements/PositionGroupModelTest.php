@@ -24,35 +24,14 @@ class PositionGroupModelTest extends TestCase
     }
 
     #[Test]
-    public function it_can_be_created()
-    {
-        $positionGroup = PositionGroup::create([
-            'name' => 'My First Endorsement',
-        ]);
-
-        $this->assertDatabaseHas('position_groups', ['id' => $positionGroup->id, 'name' => $positionGroup->name]);
-    }
-
-    #[Test]
-    public function it_can_be_associated_with_a_condition()
-    {
-        $condition = factory(PositionGroupCondition::class)->make(['position_group_id' => null]);
-
-        $this->assertCount(0, $this->positionGroup->fresh()->conditions);
-        $this->positionGroup->conditions()->save($condition);
-        $this->assertEquals($this->positionGroup->id, $condition->fresh()->position_group_id);
-        $this->assertEquals($this->positionGroup->fresh()->conditions()->first()->id, $condition->id);
-        $this->assertCount(1, $this->positionGroup->fresh()->conditions);
-
-        $condition = factory(PositionGroupCondition::class)->make(['position_group_id' => null]);
-        $this->positionGroup->conditions()->save($condition);
-        $this->assertCount(2, $this->positionGroup->fresh()->conditions);
-    }
-
-    #[Test]
-    public function it_will_report_conditions_met_when_all_are_met_for_single_airfield()
+    public function it_reports_conditions_met_only_when_network_data_is_present_for_single_airfield()
     {
         $this->createMockCondition();
+
+        // network data not present for the specified position
+        $this->assertFalse($this->positionGroup->fresh()->conditionsMetForUser($this->user));
+
+        Cache::flush();
 
         // create the network data
         factory(Atc::class)->create([
@@ -65,16 +44,7 @@ class PositionGroupModelTest extends TestCase
     }
 
     #[Test]
-    public function it_will_report_conditions_not_met_when_network_data_not_present_for_single_airfield()
-    {
-        $this->createMockCondition();
-
-        // network data not present for the specified position
-        $this->assertFalse($this->positionGroup->fresh()->conditionsMetForUser($this->user));
-    }
-
-    #[Test]
-    public function it_will_report_conditions_met_for_multiple_airfields_when_network_data_present()
+    public function it_reports_conditions_met_for_multiple_airfields_only_when_the_required_time_is_met()
     {
         $this->createMockCondition(['EGKK_%', 'EGLL_%'], PositionGroupCondition::TYPE_SUM_OF_AIRFIELDS);
 
@@ -82,36 +52,31 @@ class PositionGroupModelTest extends TestCase
         factory(Atc::class)->create([
             'account_id' => $this->user->id,
             'callsign' => 'EGKK_TWR',
-            'minutes_online' => 30,
+            'minutes_online' => 10,
         ]);
         factory(Atc::class)->create([
             'account_id' => $this->user->id,
             'callsign' => 'EGLL_S_TWR',
-            'minutes_online' => 30,
+            'minutes_online' => 10,
+        ]);
+
+        $this->assertFalse($this->positionGroup->fresh()->conditionsMetForUser($this->user));
+
+        Cache::flush();
+
+        factory(Atc::class)->create([
+            'account_id' => $this->user->id,
+            'callsign' => 'EGKK_TWR',
+            'minutes_online' => 20,
+        ]);
+        factory(Atc::class)->create([
+            'account_id' => $this->user->id,
+            'callsign' => 'EGLL_S_TWR',
+            'minutes_online' => 20,
         ]);
 
         // should return true as it sums up to the 60 mins required in the mock condition.
         $this->assertTrue($this->positionGroup->fresh()->conditionsMetForUser($this->user));
-    }
-
-    #[Test]
-    public function it_will_report_conditions_not_met_for_multiple_airfields_when_required_time_isnt_met()
-    {
-        $this->createMockCondition(['EGKK_%', 'EGLL_%'], PositionGroupCondition::TYPE_SUM_OF_AIRFIELDS);
-
-        // create the network data
-        factory(Atc::class)->create([
-            'account_id' => $this->user->id,
-            'callsign' => 'EGKK_TWR',
-            'minutes_online' => 10,
-        ]);
-        factory(Atc::class)->create([
-            'account_id' => $this->user->id,
-            'callsign' => 'EGLL_S_TWR',
-            'minutes_online' => 10,
-        ]);
-
-        $this->assertFalse($this->positionGroup->fresh()->conditionsMetForUser($this->user));
     }
 
     #[Test]

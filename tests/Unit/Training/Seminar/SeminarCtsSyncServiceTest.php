@@ -31,7 +31,7 @@ class SeminarCtsSyncServiceTest extends TestCase
     }
 
     #[Test]
-    public function sync_seminar_creates_new_cts_group_session_when_no_cts_id(): void
+    public function sync_seminar_creates_new_cts_group_session_when_no_cts_id_and_stores_its_id(): void
     {
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
         $seminar = Seminar::factory()->create([
@@ -53,6 +53,9 @@ class SeminarCtsSyncServiceTest extends TestCase
             'leader_id' => $member->id,
             'max_students' => $seminar->capacity,
         ], 'cts');
+
+        // The CTS group session id is stored back on the seminar.
+        $this->assertNotNull($seminar->refresh()->cts_group_session_id);
     }
 
     #[Test]
@@ -79,44 +82,7 @@ class SeminarCtsSyncServiceTest extends TestCase
     }
 
     #[Test]
-    public function sync_seminar_stores_cts_group_session_id_back_on_seminar(): void
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $seminar = Seminar::factory()->create([
-            'waiting_list_id' => $waitingList->id,
-            'created_by' => $this->privacc->id,
-            'cts_group_session_id' => null,
-        ]);
-
-        Member::factory()->create(['cid' => $this->privacc->id]);
-
-        $this->service->syncSeminar($seminar);
-
-        $seminar->refresh();
-        $this->assertNotNull($seminar->cts_group_session_id);
-    }
-
-    #[Test]
-    public function sync_seminar_uses_leader_member_id_from_cts_member_table(): void
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $seminar = Seminar::factory()->create([
-            'waiting_list_id' => $waitingList->id,
-            'created_by' => $this->privacc->id,
-            'cts_group_session_id' => null,
-        ]);
-
-        Member::factory()->create(['cid' => $this->privacc->id, 'id' => 999]);
-
-        $this->service->syncSeminar($seminar);
-
-        $this->assertDatabaseHas('group_sessions', [
-            'leader_id' => 999,
-        ], 'cts');
-    }
-
-    #[Test]
-    public function sync_attendee_creates_group_session_student(): void
+    public function sync_attendee_creates_group_session_student_once_and_stores_its_id(): void
     {
         $waitingList = WaitingList::factory()->create(['department' => 'atc']);
         $seminar = Seminar::factory()->withCtsSession()->create([
@@ -138,55 +104,15 @@ class SeminarCtsSyncServiceTest extends TestCase
             'group_session_id' => $seminar->cts_group_session_id,
             'member_id' => $member->id,
         ], 'cts');
-    }
 
-    #[Test]
-    public function sync_attendee_stores_cts_student_id_back_on_attendee(): void
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $seminar = Seminar::factory()->withCtsSession()->create([
-            'waiting_list_id' => $waitingList->id,
-            'created_by' => $this->privacc->id,
-        ]);
+        // The CTS student id is stored back on the attendee.
+        $this->assertNotNull($attendee->refresh()->cts_group_sessions_student_id);
 
-        $account = Account::factory()->create();
-        Member::factory()->create(['cid' => $account->id]);
-
-        $attendee = SeminarAttendee::factory()->create([
-            'seminar_id' => $seminar->id,
-            'account_id' => $account->id,
-        ]);
-
-        $this->service->syncAttendee($attendee);
-
-        $attendee->refresh();
-        $this->assertNotNull($attendee->cts_group_sessions_student_id);
-    }
-
-    #[Test]
-    public function sync_attendee_does_not_duplicate_group_session_student(): void
-    {
-        $waitingList = WaitingList::factory()->create(['department' => 'atc']);
-        $seminar = Seminar::factory()->withCtsSession()->create([
-            'waiting_list_id' => $waitingList->id,
-            'created_by' => $this->privacc->id,
-        ]);
-
-        $account = Account::factory()->create();
-        $member = Member::factory()->create(['cid' => $account->id]);
-
-        $attendee = SeminarAttendee::factory()->create([
-            'seminar_id' => $seminar->id,
-            'account_id' => $account->id,
-        ]);
-
-        $this->service->syncAttendee($attendee);
+        // Syncing again does not duplicate the group session student.
         $this->service->syncAttendee($attendee->fresh());
 
-        $students = GroupSessionStudent::where('group_session_id', $seminar->cts_group_session_id)
+        $this->assertCount(1, GroupSessionStudent::where('group_session_id', $seminar->cts_group_session_id)
             ->where('member_id', $member->id)
-            ->get();
-
-        $this->assertCount(1, $students);
+            ->get());
     }
 }

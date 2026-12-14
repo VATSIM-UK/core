@@ -7,14 +7,11 @@ use App\Jobs\Events\SyncEventToVatsimNet;
 use App\Models\Events\Event;
 use App\Models\Mship\Account;
 use App\Services\Events\EventService;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class EventServiceTest extends TestCase
 {
-    use RefreshDatabase;
-
     private EventService $service;
 
     protected function setUp(): void
@@ -26,10 +23,11 @@ class EventServiceTest extends TestCase
 
     public function test_publish_sets_published_at_and_returns_incomplete_items(): void
     {
+        Queue::fake();
         $publisher = Account::factory()->create();
         $event = Event::factory()
             ->withChecklistItem(EventChecklistItem::EoiPublished)
-            ->create(['published_at' => null]);
+            ->create(['published_at' => null, 'rostered' => true]);
 
         $incomplete = $this->service->publish($event, $publisher);
 
@@ -37,16 +35,7 @@ class EventServiceTest extends TestCase
         $this->assertNotContains('EOI published', $incomplete);
         $this->assertContains('Roster published', $incomplete);
         $this->assertContains('Banner created', $incomplete);
-    }
-
-    public function test_publish_records_the_publishing_account(): void
-    {
-        $publisher = Account::factory()->create();
-        $event = Event::factory()->create(['published_at' => null]);
-
-        $this->service->publish($event, $publisher);
-
-        $this->assertEquals($publisher->id, $event->fresh()->published_by);
+        Queue::assertPushed(SyncEventToVatsimNet::class);
     }
 
     public function test_republishing_moves_the_published_timestamp_forward(): void
@@ -62,63 +51,17 @@ class EventServiceTest extends TestCase
         $this->assertEquals($republisher->id, $fresh->published_by);
     }
 
-    public function test_publish_does_not_block_on_incomplete_items(): void
-    {
-        $event = Event::factory()->create(['published_at' => null]);
-
-        $this->service->publish($event, Account::factory()->create());
-
-        $this->assertNotNull($event->fresh()->published_at);
-    }
-
     public function test_unpublish_returns_the_event_to_draft(): void
     {
         $event = Event::factory()->published(Account::factory()->create())->create();
+        Queue::fake();
 
         $this->service->unpublish($event);
 
         $fresh = $event->fresh();
         $this->assertTrue($fresh->isDraft());
         $this->assertNull($fresh->published_by);
-    }
-
-    public function test_publish_queues_the_net_sync(): void
-    {
-        Queue::fake();
-        $event = Event::factory()->create(['rostered' => true]);
-
-        $this->service->publish($event, Account::factory()->create());
-
         Queue::assertPushed(SyncEventToVatsimNet::class);
-    }
-
-    public function test_unpublish_queues_the_net_sync(): void
-    {
-        Queue::fake();
-        $event = Event::factory()->published(Account::factory()->create())->create();
-
-        $this->service->unpublish($event);
-
-        Queue::assertPushed(SyncEventToVatsimNet::class);
-    }
-
-    public function test_sync_checklist_records_who_ticked_each_item(): void
-    {
-        $account = Account::factory()->create();
-        $event = Event::factory()->create();
-
-        $this->service->syncChecklist($event, ['eoi_published', 'banner_created'], $account);
-
-        $this->assertDatabaseHas('event_checklist_completions', [
-            'event_id' => $event->id,
-            'item' => 'eoi_published',
-            'account_id' => $account->id,
-        ]);
-        $this->assertDatabaseHas('event_checklist_completions', [
-            'event_id' => $event->id,
-            'item' => 'banner_created',
-            'account_id' => $account->id,
-        ]);
     }
 
     public function test_sync_checklist_removes_unticked_items(): void

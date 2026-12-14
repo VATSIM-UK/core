@@ -10,63 +10,28 @@ use Tests\TestCase;
 class CheckAtcSessionTest extends TestCase
 {
     #[Test]
-    public function test_it_reports_an_invalid_cid_separately_from_the_datetime()
+    public function test_it_validates_the_cid_and_datetime()
     {
-        $response = $this->actingAs($this->user, 'web')
-            ->postJson(route('mship.feedback.check-atc-session'), [
-                'cid' => 99999999,
-                'datetime' => now()->subMinutes(10)->format('Y-m-d H:i'),
-            ]);
+        $validCid = Account::factory()->createQuietly()->id;
 
-        $response->assertStatus(422)
-            ->assertJson(['valid' => false])
-            ->assertJsonPath('message', 'Please enter a valid CID.');
+        $cases = [
+            [['cid' => 99999999, 'datetime' => now()->subMinutes(10)->format('Y-m-d H:i')], 'Please enter a valid CID.'],
+            [['cid' => $validCid, 'datetime' => 'not-a-date'], 'Please enter a valid date and time.'],
+            [['cid' => $validCid, 'datetime' => now()->addHour()->format('Y-m-d H:i')], 'The date and time cannot be in the future.'],
+            [['cid' => 'not-a-cid', 'datetime' => 'not-a-date'], 'Please enter a valid CID. Please enter a valid date and time.'],
+        ];
+
+        foreach ($cases as [$payload, $message]) {
+            $this->actingAs($this->user, 'web')
+                ->postJson(route('mship.feedback.check-atc-session'), $payload)
+                ->assertStatus(422)
+                ->assertJson(['valid' => false])
+                ->assertJsonPath('message', $message);
+        }
     }
 
     #[Test]
-    public function test_it_reports_an_invalid_datetime_separately_from_the_cid()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->postJson(route('mship.feedback.check-atc-session'), [
-                'cid' => Account::factory()->createQuietly()->id,
-                'datetime' => 'not-a-date',
-            ]);
-
-        $response->assertStatus(422)
-            ->assertJson(['valid' => false])
-            ->assertJsonPath('message', 'Please enter a valid date and time.');
-    }
-
-    #[Test]
-    public function test_it_reports_a_future_datetime()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->postJson(route('mship.feedback.check-atc-session'), [
-                'cid' => Account::factory()->createQuietly()->id,
-                'datetime' => now()->addHour()->format('Y-m-d H:i'),
-            ]);
-
-        $response->assertStatus(422)
-            ->assertJson(['valid' => false])
-            ->assertJsonPath('message', 'The date and time cannot be in the future.');
-    }
-
-    #[Test]
-    public function test_it_reports_both_cid_and_datetime_errors_when_both_are_invalid()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->postJson(route('mship.feedback.check-atc-session'), [
-                'cid' => 'not-a-cid',
-                'datetime' => 'not-a-date',
-            ]);
-
-        $response->assertStatus(422)
-            ->assertJson(['valid' => false])
-            ->assertJsonPath('message', 'Please enter a valid CID. Please enter a valid date and time.');
-    }
-
-    #[Test]
-    public function test_it_reports_when_no_session_was_found_for_a_valid_cid()
+    public function test_it_reports_no_session_found_and_rejects_feedback_about_yourself()
     {
         $response = $this->actingAs($this->user, 'web')
             ->postJson(route('mship.feedback.check-atc-session'), [
@@ -78,6 +43,15 @@ class CheckAtcSessionTest extends TestCase
             ->assertJson(['valid' => false]);
 
         $this->assertStringContainsString('could not find a controlling session', $response->json('message'));
+
+        $this->actingAs($this->user, 'web')
+            ->postJson(route('mship.feedback.check-atc-session'), [
+                'cid' => $this->user->id,
+                'datetime' => now()->subMinutes(10)->format('Y-m-d H:i'),
+            ])
+            ->assertSuccessful()
+            ->assertJsonPath('valid', false)
+            ->assertJsonPath('message', 'You cannot leave feedback about yourself.');
     }
 
     #[Test]
@@ -106,19 +80,5 @@ class CheckAtcSessionTest extends TestCase
 
         $response->assertSuccessful()
             ->assertJson(['valid' => true, 'message' => null]);
-    }
-
-    #[Test]
-    public function test_it_rejects_leaving_feedback_about_yourself()
-    {
-        $response = $this->actingAs($this->user, 'web')
-            ->postJson(route('mship.feedback.check-atc-session'), [
-                'cid' => $this->user->id,
-                'datetime' => now()->subMinutes(10)->format('Y-m-d H:i'),
-            ]);
-
-        $response->assertSuccessful()
-            ->assertJsonPath('valid', false)
-            ->assertJsonPath('message', 'You cannot leave feedback about yourself.');
     }
 }

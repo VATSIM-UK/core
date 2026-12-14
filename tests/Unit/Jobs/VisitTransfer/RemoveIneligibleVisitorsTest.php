@@ -19,6 +19,9 @@ use Tests\TestCase;
 
 class RemoveIneligibleVisitorsTest extends TestCase
 {
+    /** @var array<string, PositionGroup> */
+    private array $positionGroups = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -30,165 +33,88 @@ class RemoveIneligibleVisitorsTest extends TestCase
     }
 
     #[Test]
-    public function it_removes_a_visitor_without_any_application(): void
+    public function it_removes_ineligible_visitors(): void
     {
-        $account = $this->makeVisitor(null);
+        $noApplication = $this->makeVisitor(null);
+        $cancelledApplication = $this->makeVisitor(Application::STATUS_CANCELLED);
 
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertFalse($account->fresh()->hasState('VISITING'));
-        $this->assertRemovalNoted($account, RemoveIneligibleVisitors::REASON_NO_APPLICATION);
+        $offRosterSixMonths = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
+        $this->giveEndorsement($offRosterSixMonths, 'Heathrow');
+        $this->recordRosterRemoval($offRosterSixMonths, now()->subMonths(7));
+
+        $leftRosterTwice = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYears(2));
+        $this->giveEndorsement($leftRosterTwice, 'Heathrow');
+        Roster::create(['account_id' => $leftRosterTwice->id]);
+        $this->recordRosterRemoval($leftRosterTwice, now()->subMonths(13));
+        $this->recordRosterRemoval($leftRosterTwice, now()->subMonths(2));
+
+        $neverOnRoster = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
+        $this->giveEndorsement($neverOnRoster, 'Heathrow');
+
+        $pilotVisitor = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear(), 'pilot');
+
+        $beyondShanwick = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
+        $this->giveEndorsement($beyondShanwick, PositionGroup::SHANWICK_POSITION_GROUP);
+        $this->giveEndorsement($beyondShanwick, 'Heathrow');
+        $this->recordRosterRemoval($beyondShanwick, now()->subMonths(7));
+
+        $this->assertSame(7, (new RemoveIneligibleVisitors)->handle());
+
+        foreach ([$noApplication, $cancelledApplication, $offRosterSixMonths, $leftRosterTwice, $neverOnRoster, $pilotVisitor, $beyondShanwick] as $account) {
+            $this->assertFalse($account->fresh()->hasState('VISITING'));
+        }
+
+        $this->assertRemovalNoted($noApplication, RemoveIneligibleVisitors::REASON_NO_APPLICATION);
+        $this->assertRemovalNoted($cancelledApplication, RemoveIneligibleVisitors::REASON_NO_APPLICATION);
+        $this->assertRemovalNoted($offRosterSixMonths, RemoveIneligibleVisitors::REASON_SIX_MONTHS);
+        $this->assertRemovalNoted($leftRosterTwice, RemoveIneligibleVisitors::REASON_TWICE_IN_TWO_YEARS);
+        $this->assertRemovalNoted($neverOnRoster, RemoveIneligibleVisitors::REASON_NEVER_ON_ROSTER);
+        $this->assertRemovalNoted($pilotVisitor, RemoveIneligibleVisitors::REASON_NON_ATC_APPLICATION);
+
+        // The roster entry of a removed visitor is cleared
+        $this->assertDatabaseMissing('roster', ['account_id' => $leftRosterTwice->id]);
+        $this->assertFalse($leftRosterTwice->fresh()->onRoster());
+
+        // No visiting removal is recorded and the member is not notified
+        $this->assertDatabaseMissing('visiting_removals', ['account_id' => $cancelledApplication->id]);
+        Notification::assertNotSentTo($cancelledApplication, VisitingStatusRevoked::class);
     }
 
     #[Test]
-    public function it_removes_a_visitor_whose_application_was_cancelled(): void
+    public function it_keeps_eligible_visitors(): void
     {
-        $account = $this->makeVisitor(Application::STATUS_CANCELLED);
+        $acceptedApplication = $this->makeVisitor(Application::STATUS_ACCEPTED, now()->subYear());
+        $this->giveEndorsement($acceptedApplication, 'Heathrow');
+        $this->recordRosterRemoval($acceptedApplication, now()->subMonths(7));
 
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertFalse($account->fresh()->hasState('VISITING'));
-        $this->assertRemovalNoted($account, RemoveIneligibleVisitors::REASON_NO_APPLICATION);
-    }
+        $completedOnRoster = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
+        Roster::create(['account_id' => $completedOnRoster->id]);
+        $this->recordRosterRemoval($completedOnRoster, now()->subMonths(7));
 
-    #[Test]
-    public function it_keeps_a_visitor_with_an_accepted_application(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_ACCEPTED, now()->subYear());
-        $this->giveEndorsement($account, 'Heathrow');
-        $this->recordRosterRemoval($account, now()->subMonths(7));
+        $completedShanwickOnly = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
+        $this->giveEndorsement($completedShanwickOnly, PositionGroup::SHANWICK_POSITION_GROUP);
+
+        $shanwickOnlyWithoutApplication = $this->makeVisitor(null);
+        $this->giveEndorsement($shanwickOnlyWithoutApplication, PositionGroup::SHANWICK_POSITION_GROUP);
+
+        $recentlyLeftRoster = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
+        $this->giveEndorsement($recentlyLeftRoster, 'Heathrow');
+        $this->recordRosterRemoval($recentlyLeftRoster, now()->subMonths(2));
 
         $this->assertSame(0, (new RemoveIneligibleVisitors)->handle());
-        $this->assertTrue($account->fresh()->hasState('VISITING'));
-        $this->assertDatabaseMissing('mship_account_note', ['account_id' => $account->id]);
-    }
 
-    #[Test]
-    public function it_keeps_a_completed_visitor_who_is_on_the_roster(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
-        Roster::create(['account_id' => $account->id]);
-        $this->recordRosterRemoval($account, now()->subMonths(7));
+        foreach ([$acceptedApplication, $completedOnRoster, $completedShanwickOnly, $shanwickOnlyWithoutApplication, $recentlyLeftRoster] as $account) {
+            $this->assertTrue($account->fresh()->hasState('VISITING'));
+        }
 
-        $this->assertSame(0, (new RemoveIneligibleVisitors)->handle());
-        $this->assertTrue($account->fresh()->hasState('VISITING'));
-        $this->assertDatabaseMissing('mship_account_note', ['account_id' => $account->id]);
-    }
+        foreach ([$acceptedApplication, $completedOnRoster, $completedShanwickOnly] as $account) {
+            $this->assertDatabaseMissing('mship_account_note', ['account_id' => $account->id]);
+        }
 
-    #[Test]
-    public function it_returns_a_completed_shanwick_only_visitor_to_the_roster(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
-        $this->giveEndorsement($account, PositionGroup::SHANWICK_POSITION_GROUP);
-
-        $this->assertSame(0, (new RemoveIneligibleVisitors)->handle());
-        $this->assertTrue($account->fresh()->hasState('VISITING'));
-        $this->assertDatabaseHas('roster', ['account_id' => $account->id]);
-        $this->assertTrue($account->fresh()->onRoster());
-        $this->assertDatabaseMissing('mship_account_note', ['account_id' => $account->id]);
-    }
-
-    #[Test]
-    public function it_returns_a_shanwick_only_visitor_without_an_application_to_the_roster(): void
-    {
-        $account = $this->makeVisitor(null);
-        $this->giveEndorsement($account, PositionGroup::SHANWICK_POSITION_GROUP);
-
-        $this->assertSame(0, (new RemoveIneligibleVisitors)->handle());
-        $this->assertTrue($account->fresh()->hasState('VISITING'));
-        $this->assertTrue($account->fresh()->onRoster());
-    }
-
-    #[Test]
-    public function it_removes_a_completed_visitor_who_has_been_off_the_roster_for_six_months(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
-        $this->giveEndorsement($account, 'Heathrow');
-        $this->recordRosterRemoval($account, now()->subMonths(7));
-
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertFalse($account->fresh()->hasState('VISITING'));
-        $this->assertRemovalNoted($account, RemoveIneligibleVisitors::REASON_SIX_MONTHS);
-    }
-
-    #[Test]
-    public function it_removes_a_completed_visitor_who_has_left_the_roster_twice_in_two_years(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYears(2));
-        $this->giveEndorsement($account, 'Heathrow');
-        Roster::create(['account_id' => $account->id]);
-        $this->recordRosterRemoval($account, now()->subMonths(13));
-        $this->recordRosterRemoval($account, now()->subMonths(2));
-
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertFalse($account->fresh()->hasState('VISITING'));
-        $this->assertRemovalNoted($account, RemoveIneligibleVisitors::REASON_TWICE_IN_TWO_YEARS);
-    }
-
-    #[Test]
-    public function it_clears_the_roster_entry_of_a_removed_visitor(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYears(2));
-        Roster::create(['account_id' => $account->id]);
-        $this->recordRosterRemoval($account, now()->subMonths(13));
-        $this->recordRosterRemoval($account, now()->subMonths(2));
-
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertDatabaseMissing('roster', ['account_id' => $account->id]);
-        $this->assertFalse($account->fresh()->onRoster());
-    }
-
-    #[Test]
-    public function it_keeps_a_completed_visitor_who_recently_left_the_roster(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
-        $this->giveEndorsement($account, 'Heathrow');
-        $this->recordRosterRemoval($account, now()->subMonths(2));
-
-        $this->assertSame(0, (new RemoveIneligibleVisitors)->handle());
-        $this->assertTrue($account->fresh()->hasState('VISITING'));
-    }
-
-    #[Test]
-    public function it_removes_a_completed_visitor_who_has_never_been_on_the_roster(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
-        $this->giveEndorsement($account, 'Heathrow');
-
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertFalse($account->fresh()->hasState('VISITING'));
-        $this->assertRemovalNoted($account, RemoveIneligibleVisitors::REASON_NEVER_ON_ROSTER);
-    }
-
-    #[Test]
-    public function it_removes_a_pilot_visitor_who_completed_their_training(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear(), 'pilot');
-
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertFalse($account->fresh()->hasState('VISITING'));
-        $this->assertRemovalNoted($account, RemoveIneligibleVisitors::REASON_NON_ATC_APPLICATION);
-    }
-
-    #[Test]
-    public function it_removes_a_completed_visitor_who_holds_endorsements_beyond_shanwick(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_COMPLETED, now()->subYear());
-        $this->giveEndorsement($account, PositionGroup::SHANWICK_POSITION_GROUP);
-        $this->giveEndorsement($account, 'Heathrow');
-        $this->recordRosterRemoval($account, now()->subMonths(7));
-
-        $this->assertSame(1, (new RemoveIneligibleVisitors)->handle());
-        $this->assertFalse($account->fresh()->hasState('VISITING'));
-    }
-
-    #[Test]
-    public function it_does_not_record_a_visiting_removal_or_notify_the_member(): void
-    {
-        $account = $this->makeVisitor(Application::STATUS_CANCELLED);
-
-        (new RemoveIneligibleVisitors)->handle();
-
-        $this->assertDatabaseMissing('visiting_removals', ['account_id' => $account->id]);
-        Notification::assertNotSentTo($account, VisitingStatusRevoked::class);
+        // Shanwick-only visitors are returned to the roster
+        $this->assertDatabaseHas('roster', ['account_id' => $completedShanwickOnly->id]);
+        $this->assertTrue($completedShanwickOnly->fresh()->onRoster());
+        $this->assertTrue($shanwickOnlyWithoutApplication->fresh()->onRoster());
     }
 
     private function makeVisitor(?int $status, ?Carbon $visitingSince = null, string $team = 'atc'): Account
@@ -215,7 +141,7 @@ class RemoveIneligibleVisitorsTest extends TestCase
         return Endorsement::createQuietly([
             'account_id' => $account->id,
             'endorsable_type' => PositionGroup::class,
-            'endorsable_id' => PositionGroup::factory()->create(['name' => $positionGroupName])->id,
+            'endorsable_id' => ($this->positionGroups[$positionGroupName] ??= PositionGroup::factory()->create(['name' => $positionGroupName]))->id,
         ]);
     }
 

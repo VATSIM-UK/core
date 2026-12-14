@@ -10,15 +10,12 @@ use App\Models\Mship\Account;
 use App\Models\Training\Availability;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MyAvailabilityTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $studentAccount;
 
     protected Member $studentMember;
@@ -39,14 +36,6 @@ class MyAvailabilityTest extends BaseTrainingPanelTestCase
         TrainingPlace::factory()->createQuietly([
             'account_id' => $this->studentAccount->id,
         ]);
-    }
-
-    #[Test]
-    public function it_loads_for_member_with_training_access(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->assertSuccessful();
     }
 
     #[Test]
@@ -129,11 +118,14 @@ class MyAvailabilityTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_seeds_only_its_own_members_slots(): void
+    public function it_seeds_only_its_own_members_slots_for_the_opened_week(): void
     {
         $other = Account::factory()->create();
-        $otherMember = Member::factory()->recycle($other)->create(['cid' => $other->id]);
+        Member::factory()->recycle($other)->create(['cid' => $other->id]);
         Availability::factory()->forAccount($other->id)->onDate(now()->addDay()->toDateString())->timeRange('18:00:00', '21:00:00')->create();
+
+        // The member's own slot in a week the page has not opened.
+        Availability::factory()->forAccount($this->studentAccount->id)->onDate(now()->addWeeks(3)->toDateString())->timeRange('18:00:00', '21:00:00')->create();
 
         $component = Livewire::actingAs($this->studentAccount)->test(MyAvailability::class)->assertSuccessful();
 
@@ -141,7 +133,7 @@ class MyAvailabilityTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_renders_a_cell_for_every_quarter_hour_of_the_window(): void
+    public function it_renders_the_calendar_by_default_and_the_form_when_toggled(): void
     {
         $tomorrow = now()->addDay()->toDateString();
 
@@ -152,15 +144,8 @@ class MyAvailabilityTest extends BaseTrainingPanelTestCase
             ->assertSeeHtml("data-slot=\"{$tomorrow} 23:45\"")
             ->assertSeeHtml('Show overnight')
             ->assertSeeHtml('data-overnight="0"')
-            ->assertDontSeeHtml('data-slot="2026-05-18 06:00"');
-    }
-
-    #[Test]
-    public function it_shows_the_calendar_by_default_and_the_form_when_toggled(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->assertSuccessful()
+            ->assertDontSeeHtml('data-slot="2026-05-18 06:00"')
+            ->assertSee('Outside the window')
             ->assertSee('All changes saved')
             ->assertDontSee('Date(s)')
             ->assertDontSee('No availability added yet')
@@ -196,16 +181,6 @@ class MyAvailabilityTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_seeds_nothing_for_a_week_it_has_not_opened(): void
-    {
-        Availability::factory()->forAccount($this->studentAccount->id)->onDate(now()->addWeeks(3)->toDateString())->timeRange('18:00:00', '21:00:00')->create();
-
-        $component = Livewire::actingAs($this->studentAccount)->test(MyAvailability::class)->assertSuccessful();
-
-        $this->assertSame([], $component->get('data.availability'));
-    }
-
-    #[Test]
     public function it_hides_a_saved_row_that_cannot_be_reproduced_on_the_grid(): void
     {
         $tomorrow = now()->addDay()->toDateString();
@@ -218,53 +193,22 @@ class MyAvailabilityTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_stops_forward_navigation_at_the_future_window(): void
-    {
-        $component = Livewire::actingAs($this->studentAccount)->test(MyAvailability::class);
-
-        $component->call('nextWeek')->call('nextWeek')->call('nextWeek')->call('nextWeek')
-            ->assertSet('weekOffset', 4)
-            ->call('nextWeek')
-            ->assertSet('weekOffset', 4);
-    }
-
-    #[Test]
-    public function it_reports_the_maximum_reachable_week(): void
+    public function it_stops_forward_navigation_at_the_future_window_and_locks_days_beyond_it(): void
     {
         $component = Livewire::actingAs($this->studentAccount)->test(MyAvailability::class);
 
         $this->assertSame(4, $component->instance()->maxWeekOffset());
-    }
 
-    #[Test]
-    public function it_shows_the_outside_the_window_legend(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->assertSuccessful()
-            ->assertSee('Outside the window');
-    }
-
-    #[Test]
-    public function it_marks_days_beyond_the_window_as_unpaintable(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->call('nextWeek')->call('nextWeek')->call('nextWeek')->call('nextWeek')
+        $component->call('nextWeek')->call('nextWeek')->call('nextWeek')->call('nextWeek')
+            ->assertSet('weekOffset', 4)
             ->assertSeeHtml('title="Outside the window"');
-    }
 
-    #[Test]
-    public function it_does_not_present_beyond_window_days_as_editable(): void
-    {
-        $html = Livewire::actingAs($this->studentAccount)
-            ->test(MyAvailability::class)
-            ->call('nextWeek')->call('nextWeek')->call('nextWeek')->call('nextWeek')
-            ->html();
-
-        preg_match('/<div data-slot="2026-06-14 18:00"[^>]*>/', $html, $matches);
+        preg_match('/<div data-slot="2026-06-14 18:00"[^>]*>/', $component->html(), $matches);
 
         $this->assertNotEmpty($matches, 'The beyond-window cell should render.');
         $this->assertStringNotContainsString('cursor-pointer', $matches[0]);
+
+        $component->call('nextWeek')
+            ->assertSet('weekOffset', 4);
     }
 }

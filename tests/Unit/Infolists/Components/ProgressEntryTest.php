@@ -10,88 +10,24 @@ use Tests\TestCase;
 class ProgressEntryTest extends TestCase
 {
     #[Test]
-    public function it_returns_not_applicable_as_default_current_score(): void
+    public function it_resolves_current_previous_and_best_scores_and_delta(): void
     {
-        $entry = ProgressEntry::make('progress')->state(null);
+        // Current score
+        $this->assertSame(FieldScore::NOT_APPLICABLE, ProgressEntry::make('progress')->state(null)->getCurrentScore());
+        $this->assertSame(FieldScore::NOT_APPLICABLE, ProgressEntry::make('progress')->state(FieldScore::NOT_APPLICABLE)->getCurrentScore());
+        $this->assertSame(FieldScore::GOOD, ProgressEntry::make('progress')->state(FieldScore::GOOD)->getCurrentScore());
 
-        $this->assertSame(FieldScore::NOT_APPLICABLE, $entry->getCurrentScore());
-    }
+        // Previous score
+        $this->assertSame(FieldScore::NOT_APPLICABLE, ProgressEntry::make('progress')->getPreviousScore());
+        $this->assertSame(FieldScore::COVERED, ProgressEntry::make('progress')->previous(FieldScore::COVERED)->getPreviousScore());
 
-    #[Test]
-    public function it_returns_not_applicable_when_state_is_not_applicable(): void
-    {
-        $entry = ProgressEntry::make('progress')->state(FieldScore::NOT_APPLICABLE);
+        // Best score
+        $this->assertSame(FieldScore::NOT_APPLICABLE, ProgressEntry::make('progress')->getBestScore());
+        $this->assertSame(FieldScore::TEST_STANDARD, ProgressEntry::make('progress')->best(FieldScore::TEST_STANDARD)->getBestScore());
 
-        $this->assertSame(FieldScore::NOT_APPLICABLE, $entry->getCurrentScore());
-    }
-
-    #[Test]
-    public function it_returns_the_current_score_from_state(): void
-    {
-        $entry = ProgressEntry::make('progress')->state(FieldScore::GOOD);
-
-        $this->assertSame(FieldScore::GOOD, $entry->getCurrentScore());
-    }
-
-    #[Test]
-    public function it_returns_not_applicable_as_default_previous_score(): void
-    {
-        $entry = ProgressEntry::make('progress');
-
-        $this->assertSame(FieldScore::NOT_APPLICABLE, $entry->getPreviousScore());
-    }
-
-    #[Test]
-    public function it_returns_the_explicitly_set_previous_score(): void
-    {
-        $entry = ProgressEntry::make('progress')->previous(FieldScore::COVERED);
-
-        $this->assertSame(FieldScore::COVERED, $entry->getPreviousScore());
-    }
-
-    #[Test]
-    public function it_returns_not_applicable_as_default_best_score(): void
-    {
-        $entry = ProgressEntry::make('progress');
-
-        $this->assertSame(FieldScore::NOT_APPLICABLE, $entry->getBestScore());
-    }
-
-    #[Test]
-    public function it_returns_the_explicitly_set_best_score(): void
-    {
-        $entry = ProgressEntry::make('progress')->best(FieldScore::TEST_STANDARD);
-
-        $this->assertSame(FieldScore::TEST_STANDARD, $entry->getBestScore());
-    }
-
-    #[Test]
-    public function it_calculates_positive_delta_when_score_improved(): void
-    {
-        $entry = ProgressEntry::make('progress')
-            ->state(FieldScore::GOOD)
-            ->previous(FieldScore::COVERED);
-
-        $this->assertSame(2, $entry->getDelta());
-    }
-
-    #[Test]
-    public function it_calculates_negative_delta_when_score_declined(): void
-    {
-        $entry = ProgressEntry::make('progress')
-            ->state(FieldScore::COVERED)
-            ->previous(FieldScore::DEVELOPING);
-
-        $this->assertSame(-1, $entry->getDelta());
-    }
-
-    #[Test]
-    public function it_calculates_zero_delta_when_score_unchanged(): void
-    {
-        $entry = ProgressEntry::make('progress')
-            ->state(FieldScore::DEVELOPING)
-            ->previous(FieldScore::DEVELOPING);
-
-        $this->assertSame(0, $entry->getDelta());
+        // Delta: improved, declined, unchanged
+        $this->assertSame(2, ProgressEntry::make('progress')->state(FieldScore::GOOD)->previous(FieldScore::COVERED)->getDelta());
+        $this->assertSame(-1, ProgressEntry::make('progress')->state(FieldScore::COVERED)->previous(FieldScore::DEVELOPING)->getDelta());
+        $this->assertSame(0, ProgressEntry::make('progress')->state(FieldScore::DEVELOPING)->previous(FieldScore::DEVELOPING)->getDelta());
     }
 }

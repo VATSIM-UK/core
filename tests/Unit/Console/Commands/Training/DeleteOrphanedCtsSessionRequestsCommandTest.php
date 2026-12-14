@@ -27,7 +27,7 @@ class DeleteOrphanedCtsSessionRequestsCommandTest extends TestCase
     }
 
     #[Test]
-    public function it_deletes_untaken_requests_on_matching_callsigns_only(): void
+    public function it_deletes_untaken_requests_on_matching_callsigns_of_active_training_places_only(): void
     {
         $member = Member::factory()->create();
         $account = Account::factory()->createQuietly(['id' => $member->cid]);
@@ -53,6 +53,37 @@ class DeleteOrphanedCtsSessionRequestsCommandTest extends TestCase
             'session_done' => 1,
         ]);
 
+        // Member without an active training place
+        $memberWithoutPlace = Member::factory()->create();
+        $requestWithoutPlace = $this->ctsSession($memberWithoutPlace, 'EGLL_APP');
+
+        // Member whose training place was removed
+        $removedPlaceMember = Member::factory()->create();
+        $removedPlaceAccount = Account::factory()->createQuietly(['id' => $removedPlaceMember->cid]);
+
+        $removedPlacePosition = TrainingPosition::factory()->create([
+            'cts_positions' => ['EGPH_APP', 'EGPH_TWR'],
+            'cts_primary_position' => 'EGPH_APP',
+        ]);
+
+        $removedTrainingPlace = TrainingPlace::factory()->createQuietly([
+            'account_id' => $removedPlaceAccount->id,
+            'training_position_id' => $removedPlacePosition->id,
+        ]);
+
+        $removedPlaceRequest = $this->ctsSession($removedPlaceMember, 'EGPH_TWR');
+
+        TrainingPlace::withoutEvents(fn () => $removedTrainingPlace->delete());
+
+        // Training place without a CTS member
+        TrainingPlace::factory()->createQuietly([
+            'account_id' => Account::factory()->createQuietly()->id,
+            'training_position_id' => TrainingPosition::factory()->create([
+                'cts_positions' => ['EGCC_APP'],
+                'cts_primary_position' => 'EGCC_APP',
+            ])->id,
+        ]);
+
         $this->artisan('training-places:delete-orphaned-cts-session-requests')
             ->expectsOutput('Deleted 2 orphaned CTS session request(s).')
             ->assertSuccessful();
@@ -62,66 +93,8 @@ class DeleteOrphanedCtsSessionRequestsCommandTest extends TestCase
         $this->assertDatabaseHas('sessions', ['id' => $otherCallsignRequest->id], 'cts');
         $this->assertDatabaseHas('sessions', ['id' => $bookedSession->id], 'cts');
         $this->assertDatabaseHas('sessions', ['id' => $filedSession->id], 'cts');
-    }
-
-    #[Test]
-    public function it_leaves_requests_for_members_without_an_active_training_place(): void
-    {
-        $member = Member::factory()->create();
-        $request = $this->ctsSession($member, 'EGLL_APP');
-
-        $this->artisan('training-places:delete-orphaned-cts-session-requests')
-            ->expectsOutput('Deleted 0 orphaned CTS session request(s).')
-            ->assertSuccessful();
-
-        $this->assertDatabaseHas('sessions', ['id' => $request->id], 'cts');
-    }
-
-    #[Test]
-    public function it_does_not_delete_requests_for_a_removed_training_place(): void
-    {
-        $member = Member::factory()->create();
-        $account = Account::factory()->createQuietly(['id' => $member->cid]);
-
-        $trainingPosition = TrainingPosition::factory()->create([
-            'cts_positions' => ['EGPH_APP', 'EGPH_TWR'],
-            'cts_primary_position' => 'EGPH_APP',
-        ]);
-
-        $trainingPlace = TrainingPlace::factory()->createQuietly([
-            'account_id' => $account->id,
-            'training_position_id' => $trainingPosition->id,
-        ]);
-
-        $secondaryRequest = $this->ctsSession($member, 'EGPH_TWR');
-
-        TrainingPlace::withoutEvents(fn () => $trainingPlace->delete());
-
-        $this->artisan('training-places:delete-orphaned-cts-session-requests')
-            ->expectsOutput('Deleted 0 orphaned CTS session request(s).')
-            ->assertSuccessful();
-
-        $this->assertDatabaseHas('sessions', ['id' => $secondaryRequest->id], 'cts');
-    }
-
-    #[Test]
-    public function it_skips_training_places_without_a_cts_member(): void
-    {
-        $account = Account::factory()->createQuietly();
-
-        $trainingPosition = TrainingPosition::factory()->create([
-            'cts_positions' => ['EGCC_APP'],
-            'cts_primary_position' => 'EGCC_APP',
-        ]);
-
-        TrainingPlace::factory()->createQuietly([
-            'account_id' => $account->id,
-            'training_position_id' => $trainingPosition->id,
-        ]);
-
-        $this->artisan('training-places:delete-orphaned-cts-session-requests')
-            ->expectsOutput('Deleted 0 orphaned CTS session request(s).')
-            ->assertSuccessful();
+        $this->assertDatabaseHas('sessions', ['id' => $requestWithoutPlace->id], 'cts');
+        $this->assertDatabaseHas('sessions', ['id' => $removedPlaceRequest->id], 'cts');
     }
 
     /**

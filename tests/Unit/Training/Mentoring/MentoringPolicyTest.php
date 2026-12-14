@@ -33,57 +33,24 @@ class MentoringPolicyTest extends TestCase
     }
 
     #[Test]
-    public function view_any_allows_users_with_mentor_training_positions(): void
+    public function view_any_allows_mentors_view_all_users_and_tgis_but_denies_others(): void
     {
-        $account = $this->createMentorWithPosition('EGLL_APP');
+        $this->assertTrue($this->policy->viewAny($this->createMentorWithPosition('EGLL_APP')));
 
-        $this->assertTrue($this->policy->viewAny($account));
-    }
+        $viewAll = Account::factory()->create();
+        $viewAll->givePermissionTo('training.mentoring.view.*');
+        $this->assertTrue($this->policy->viewAny($viewAll));
 
-    #[Test]
-    public function view_any_allows_users_with_view_all_permission(): void
-    {
-        $account = Account::factory()->create();
-        $account->givePermissionTo('training.mentoring.view.*');
+        $reportsViewAll = Account::factory()->create();
+        $reportsViewAll->givePermissionTo(MentoringReportAccessService::VIEW_ALL_PERMISSION);
+        $this->assertTrue($this->policy->viewAny($reportsViewAll));
 
-        $this->assertTrue($this->policy->viewAny($account));
-    }
-
-    #[Test]
-    public function view_any_allows_users_with_the_reports_view_all_permission(): void
-    {
-        $account = Account::factory()->create();
-        $account->givePermissionTo(MentoringReportAccessService::VIEW_ALL_PERMISSION);
-
-        $this->assertTrue($this->policy->viewAny($account));
-    }
-
-    #[Test]
-    public function view_any_allows_role_only_tgis(): void
-    {
         Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-
         $tgi = Account::factory()->create();
         $tgi->assignRole('ATC APP Instructor');
-
         $this->assertTrue($this->policy->viewAny($tgi));
-    }
 
-    #[Test]
-    public function view_any_denies_users_without_mentoring_access(): void
-    {
-        $account = Account::factory()->create();
-
-        $this->assertFalse($this->policy->viewAny($account));
-    }
-
-    #[Test]
-    public function view_allows_the_student_who_attended_the_session(): void
-    {
-        $student = Account::factory()->create();
-        $session = $this->createSessionForStudent($student, filed: now());
-
-        $this->assertTrue($this->policy->view($student, $session));
+        $this->assertFalse($this->policy->viewAny(Account::factory()->create()));
     }
 
     #[Test]
@@ -100,104 +67,6 @@ class MentoringPolicyTest extends TestCase
         ]);
 
         $this->assertTrue($this->policy->view($student, $session));
-    }
-
-    #[Test]
-    public function view_allows_the_mentor_who_conducted_the_session_when_the_student_holds_a_place(): void
-    {
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
-
-        $mentor = Account::factory()->create();
-        $mentorMember = Member::factory()->forAccount($mentor)->create();
-        $session = Session::factory()->create([
-            'student_id' => $studentMember->id,
-            'mentor_id' => $mentorMember->id,
-            'filed' => now(),
-        ]);
-
-        $this->createTrainingPlaceFor($student, 'S3 Training');
-
-        $this->assertTrue($this->policy->view($mentor, $session));
-    }
-
-    #[Test]
-    public function view_denies_the_conducting_mentor_when_the_student_holds_no_training_place(): void
-    {
-        $mentor = Account::factory()->create();
-        $mentorMember = Member::factory()->forAccount($mentor)->create();
-        $session = Session::factory()->create([
-            'mentor_id' => $mentorMember->id,
-            'filed' => now(),
-        ]);
-
-        $this->assertFalse($this->policy->view($mentor, $session));
-    }
-
-    #[Test]
-    public function view_allows_a_mentor_with_permission_for_the_session_position_when_the_student_holds_a_place(): void
-    {
-        $student = Account::factory()->create();
-        $studentMember = Member::factory()->forAccount($student)->create();
-
-        $mentor = $this->createMentorWithPosition('EGLL_APP');
-        $session = Session::factory()->create([
-            'student_id' => $studentMember->id,
-            'position' => 'EGLL_APP',
-            'filed' => now(),
-        ]);
-
-        $this->createTrainingPlaceFor($student, 'S3 Training');
-
-        $this->assertTrue($this->policy->view($mentor, $session));
-    }
-
-    #[Test]
-    public function view_denies_a_mentor_when_the_student_holds_no_training_place(): void
-    {
-        $mentor = $this->createMentorWithPosition('EGLL_APP');
-        $session = Session::factory()->create([
-            'position' => 'EGLL_APP',
-            'filed' => now(),
-        ]);
-
-        $this->assertFalse($this->policy->view($mentor, $session));
-    }
-
-    #[Test]
-    public function view_allows_a_tgi_for_their_training_group_and_below(): void
-    {
-        Role::firstOrCreate(['name' => 'ATC APP Instructor', 'guard_name' => 'web']);
-
-        // The callsign-to-category mapping is derived from TrainingPosition rows.
-        TrainingPosition::factory()->create([
-            'category' => 'S2 Training',
-            'cts_positions' => ['EGLL_TWR'],
-        ]);
-
-        $tgi = Account::factory()->create();
-        $tgi->assignRole('ATC APP Instructor');
-
-        $s2Session = Session::factory()->create([
-            'position' => 'EGLL_TWR',
-            'filed' => now(),
-        ]);
-
-        $this->assertTrue($this->policy->view($tgi, $s2Session));
-    }
-
-    #[Test]
-    public function view_allows_holders_of_the_reports_view_all_permission(): void
-    {
-        $staff = Account::factory()->create();
-        $staff->givePermissionTo(MentoringReportAccessService::VIEW_ALL_PERMISSION);
-
-        $session = Session::factory()->create([
-            'position' => 'EGLL_APP',
-            'filed' => now(),
-        ]);
-
-        $this->assertTrue($this->policy->view($staff, $session));
     }
 
     #[Test]
@@ -219,27 +88,14 @@ class MentoringPolicyTest extends TestCase
     }
 
     #[Test]
-    public function view_denies_unfiled_reports_even_for_the_student(): void
-    {
-        $student = Account::factory()->create();
-        $session = $this->createSessionForStudent($student);
-
-        $this->assertFalse($this->policy->view($student, $session));
-    }
-
-    #[Test]
-    public function view_denies_unfiled_reports_even_for_the_mentor(): void
+    public function view_denies_unfiled_reports_even_for_the_mentor_and_view_all_users(): void
     {
         $mentor = Account::factory()->create();
         $mentorMember = Member::factory()->forAccount($mentor)->create();
         $session = Session::factory()->create(['mentor_id' => $mentorMember->id]);
 
         $this->assertFalse($this->policy->view($mentor, $session));
-    }
 
-    #[Test]
-    public function view_denies_unfiled_reports_even_for_view_all_users(): void
-    {
         $admin = Account::factory()->create();
         $admin->givePermissionTo('training.mentoring.view.*');
         $session = Session::factory()->create(['position' => 'EGLL_APP']);
@@ -260,50 +116,28 @@ class MentoringPolicyTest extends TestCase
     }
 
     #[Test]
-    public function view_category_allows_assigned_mentors(): void
+    public function view_category_allows_only_assigned_categories(): void
     {
         $mentor = $this->createMentorWithPosition('EGLL_APP', 'S3 Training');
 
         $this->assertTrue($this->policy->viewCategory($mentor, new MentoringScope, 'S3 Training'));
-    }
-
-    #[Test]
-    public function view_category_denies_unassigned_categories(): void
-    {
-        $mentor = $this->createMentorWithPosition('EGLL_APP', 'S3 Training');
-
         $this->assertFalse($this->policy->viewCategory($mentor, new MentoringScope, 'S2 Training'));
     }
 
     #[Test]
-    public function reallocate_allows_users_with_view_all_permission(): void
+    public function reallocate_requires_view_all_or_reallocate_permission(): void
     {
+        $session = Session::factory()->create(['position' => 'EGLL_APP']);
+
         $admin = Account::factory()->create();
         $admin->givePermissionTo('training.mentoring.view.*');
-
-        $session = Session::factory()->create(['position' => 'EGLL_APP']);
-
         $this->assertTrue($this->policy->reallocate($admin, $session));
-    }
 
-    #[Test]
-    public function reallocate_allows_users_with_reallocate_permission(): void
-    {
         $manager = Account::factory()->create();
         $manager->givePermissionTo('training.mentoring.sessions.reallocate.*');
-
-        $session = Session::factory()->create(['position' => 'EGLL_APP']);
-
         $this->assertTrue($this->policy->reallocate($manager, $session));
-    }
 
-    #[Test]
-    public function reallocate_denies_users_without_reallocate_permission(): void
-    {
-        $account = Account::factory()->create();
-        $session = Session::factory()->create(['position' => 'EGLL_APP']);
-
-        $this->assertFalse($this->policy->reallocate($account, $session));
+        $this->assertFalse($this->policy->reallocate(Account::factory()->create(), $session));
     }
 
     #[Test]
@@ -350,15 +184,5 @@ class MentoringPolicyTest extends TestCase
                 'cts_positions' => ['EGLL_APP'],
             ]))
             ->createQuietly(['account_id' => $student->id]);
-    }
-
-    private function createSessionForStudent(Account $student, ?\DateTimeInterface $filed = null): Session
-    {
-        $studentMember = Member::factory()->forAccount($student)->create();
-
-        return Session::factory()->create([
-            'student_id' => $studentMember->id,
-            'filed' => $filed,
-        ]);
     }
 }

@@ -58,8 +58,9 @@ class ExamCancellationNotificationsTest extends TestCase
     }
 
     #[Test]
-    public function student_self_cancel_notification_uses_expected_subject_view_and_data(): void
+    public function exam_cancellation_notifications_use_expected_subject_view_and_data(): void
     {
+        // student self cancel notification uses expected subject view and data
         $notification = new ExamCancelledStudentNotification($this->examBooking);
         $mail = $notification->toMail($this->studentAccount);
 
@@ -78,11 +79,8 @@ class ExamCancellationNotificationsTest extends TestCase
         $this->assertStringContainsString('Your TWR practical exam', $html);
         $this->assertStringContainsString('EGKK_TWR', $html);
         $this->assertStringContainsString('has been successfully cancelled', $html);
-    }
 
-    #[Test]
-    public function examiner_notified_of_student_cancel_notification_includes_reason(): void
-    {
+        // examiner notified of student cancel notification includes reason
         $notification = new ExamCancelledExaminerNotification($this->examBooking, 'Cannot make the date.');
         $mail = $notification->toMail($this->examinerAccount);
 
@@ -100,11 +98,8 @@ class ExamCancellationNotificationsTest extends TestCase
         $this->assertStringContainsString((string) $this->studentAccount->id, $html);
         $this->assertStringContainsString('has cancelled their TWR practical exam', $html);
         $this->assertStringContainsString('Cannot make the date.', $html);
-    }
 
-    #[Test]
-    public function student_notified_of_examiner_cancel_notification_uses_expected_subject_view_and_data(): void
-    {
+        // student notified of examiner cancel notification uses expected subject view and data
         $notification = new ExamCancelledByExaminerStudentNotification(
             $this->examBooking,
             $this->examinerAccount,
@@ -127,11 +122,8 @@ class ExamCancellationNotificationsTest extends TestCase
         $this->assertStringContainsString('practical exam', $html);
         $this->assertStringContainsString('EGKK_TWR', $html);
         $this->assertStringContainsString('remain in the system', $html);
-    }
 
-    #[Test]
-    public function co_examiner_notified_of_examiner_cancel_notification_uses_expected_subject_view_and_data(): void
-    {
+        // co examiner notified of examiner cancel notification uses expected subject view and data
         $coExaminer = Account::factory()->create([
             'name_first' => 'Sam',
             'name_last' => 'Co-Examiner',

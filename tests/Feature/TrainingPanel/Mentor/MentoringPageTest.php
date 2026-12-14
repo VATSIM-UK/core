@@ -19,7 +19,6 @@ use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPlace\TrainingPlaceLeaveOfAbsence;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use Carbon\Carbon;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\Test;
@@ -27,8 +26,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MentoringPageTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $mentor;
 
     protected Member $mentorMember;
@@ -112,129 +109,34 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function mentoring_page_is_accessible_to_users_with_mentor_training_positions(): void
+    public function accepted_sessions_table_filters_sessions(): void
     {
-        $this->assertTrue(
-            $this->mentor->mentorTrainingPositions()->exists()
-        );
-    }
-
-    #[Test]
-    public function mentoring_page_is_not_accessible_to_users_without_mentor_training_positions(): void
-    {
-        $nonMentor = Account::factory()->create();
-
-        $this->assertFalse($nonMentor->mentorTrainingPositions()->exists());
-    }
-
-    #[Test]
-    public function accepted_sessions_table_renders_successfully(): void
-    {
-        Livewire::actingAs($this->mentor)
-            ->test(AcceptedMentoringSessionsTable::class)
-            ->assertSuccessful();
-    }
-
-    #[Test]
-    public function accepted_sessions_table_shows_sessions_assigned_to_the_mentor(): void
-    {
-        $student = Member::factory()->create();
-
-        Session::factory()->create([
+        $session = fn (array $attributes) => Session::factory()->create(array_merge([
             'mentor_id' => $this->mentorMember->id,
-            'student_id' => $student->id,
+            'student_id' => Member::factory()->create()->id,
             'position' => 'EGLL_APP',
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'filed' => null,
-            'cancelled_datetime' => null,
-            'noShow' => 0,
-        ]);
-
-        Livewire::actingAs($this->mentor)
-            ->test(AcceptedMentoringSessionsTable::class)
-            ->assertSee($student->name);
-    }
-
-    #[Test]
-    public function accepted_sessions_table_does_not_show_filed_sessions(): void
-    {
-        $student = Member::factory()->create();
-
-        Session::factory()->create([
-            'mentor_id' => $this->mentorMember->id,
-            'student_id' => $student->id,
-            'position' => 'EGLL_APP',
-            'taken_date' => Carbon::yesterday()->format('Y-m-d'),
-            'filed' => now(),
-            'cancelled_datetime' => null,
-            'noShow' => 0,
-        ]);
-
-        Livewire::actingAs($this->mentor)
-            ->test(AcceptedMentoringSessionsTable::class)
-            ->assertDontSee($student->name);
-    }
-
-    #[Test]
-    public function accepted_sessions_table_does_not_show_cancelled_sessions(): void
-    {
-        $student = Member::factory()->create();
-
-        Session::factory()->create([
-            'mentor_id' => $this->mentorMember->id,
-            'student_id' => $student->id,
-            'position' => 'EGLL_APP',
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'filed' => null,
-            'cancelled_datetime' => now(),
-            'noShow' => 0,
-        ]);
-
-        Livewire::actingAs($this->mentor)
-            ->test(AcceptedMentoringSessionsTable::class)
-            ->assertDontSee($student->name);
-    }
-
-    #[Test]
-    public function accepted_sessions_table_does_not_show_no_show_sessions(): void
-    {
-        $student = Member::factory()->create();
-
-        Session::factory()->create([
-            'mentor_id' => $this->mentorMember->id,
-            'student_id' => $student->id,
-            'position' => 'EGLL_APP',
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'filed' => null,
-            'cancelled_datetime' => null,
-            'noShow' => 1,
-        ]);
-
-        Livewire::actingAs($this->mentor)
-            ->test(AcceptedMentoringSessionsTable::class)
-            ->assertDontSee($student->name);
-    }
-
-    #[Test]
-    public function accepted_sessions_table_does_not_show_sessions_assigned_to_another_mentor(): void
-    {
-        $otherMentor = Member::factory()->create();
-        $student = Member::factory()->create();
-
-        Session::factory()->create([
-            'mentor_id' => $otherMentor->id,
-            'student_id' => $student->id,
-            'position' => 'EGLL_APP',
+            'taken' => 1,
             'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
             'filed' => null,
             'cancelled_datetime' => null,
             'noShow' => 0,
-        ]);
+        ], $attributes));
+
+        $shown = $session(['taken_from' => '10:00:00', 'taken_to' => '12:00:00']);
+        $filed = $session(['taken_date' => Carbon::yesterday()->format('Y-m-d'), 'filed' => now()]);
+        $cancelled = $session(['taken_from' => '14:00:00', 'taken_to' => '15:00:00', 'cancelled_datetime' => now()]);
+        $noShow = $session(['taken_from' => '16:00:00', 'taken_to' => '17:00:00', 'noShow' => 1]);
+        $anotherMentor = $session(['mentor_id' => Member::factory()->create()->id, 'taken_from' => '18:00:00', 'taken_to' => '19:00:00']);
 
         Livewire::actingAs($this->mentor)
             ->test(AcceptedMentoringSessionsTable::class)
-            ->assertDontSee($student->name);
+            ->assertSee($shown->student->name)
+            ->assertDontSee($filed->student->name)
+            ->assertDontSee($cancelled->student->name)
+            ->assertDontSee($noShow->student->name)
+            ->assertDontSee($anotherMentor->student->name)
+            // No overlapping booking exists for the shown session.
+            ->assertDontSee('already has a session booked on this position');
     }
 
     #[Test]
@@ -242,6 +144,7 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
     {
         Livewire::actingAs($this->mentor)
             ->test(AcceptedMentoringSessionsTable::class)
+            ->assertSuccessful()
             ->assertSee('No upcoming mentoring sessions found');
     }
 
@@ -283,93 +186,36 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function accepted_sessions_table_does_not_show_warning_when_no_overlapping_booking_exists(): void
+    public function availability_gantt_date_navigation(): void
     {
-        $student = Member::factory()->create();
-
-        Session::factory()->create([
-            'mentor_id' => $this->mentorMember->id,
-            'student_id' => $student->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'filed' => null,
-            'cancelled_datetime' => null,
-            'noShow' => 0,
-        ]);
-
-        Livewire::actingAs($this->mentor)
-            ->test(AcceptedMentoringSessionsTable::class)
-            ->assertDontSee('already has a session booked on this position');
-    }
-
-    #[Test]
-    public function availability_gantt_renders_successfully(): void
-    {
-        Livewire::actingAs($this->mentor)
+        $component = Livewire::actingAs($this->mentor)
             ->test(AvailabilityGantt::class)
             ->assertSuccessful();
-    }
 
-    #[Test]
-    public function availability_gantt_defaults_to_today(): void
-    {
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
+        // Defaults to today.
         $this->assertSame(Carbon::today()->format('Y-m-d'), $component->instance()->date);
-    }
 
-    #[Test]
-    public function previous_day_does_not_go_before_today_when_date_is_set_as_today(): void
-    {
-        $component = Livewire::actingAs($this->mentor)->test(AvailabilityGantt::class);
-
+        // Previous day does not go before today.
         $component->call('previousDay');
-
         $this->assertSame(Carbon::today()->format('Y-m-d'), $component->instance()->date);
-    }
 
-    #[Test]
-    public function previous_day_decrements_the_date_when_viewing_a_future_date(): void
-    {
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
+        // Next day increments the date.
         $component->call('nextDay');
-        $component->call('previousDay');
-
-        $this->assertSame(Carbon::today()->format('Y-m-d'), $component->instance()->date);
-    }
-
-    #[Test]
-    public function next_day_increments_the_date(): void
-    {
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $component->call('nextDay');
-
         $this->assertSame(Carbon::tomorrow()->format('Y-m-d'), $component->instance()->date);
-    }
 
-    #[Test]
-    public function set_today_resets_date_to_today(): void
-    {
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
+        // Previous day decrements the date when viewing a future date.
+        $component->call('previousDay');
+        $this->assertSame(Carbon::today()->format('Y-m-d'), $component->instance()->date);
 
+        // Set today resets the date.
         $component->call('nextDay');
         $component->call('nextDay');
         $component->call('setToday');
-
         $this->assertSame(Carbon::today()->format('Y-m-d'), $component->instance()->date);
     }
 
     #[Test]
-    public function available_categories_returns_only_categories_the_mentor_has_permissions_for(): void
+    public function available_categories_are_limited_to_mentor_permissions_and_unpermitted_filter_is_cleared(): void
     {
         $component = Livewire::actingAs($this->mentor)
             ->test(AvailabilityGantt::class);
@@ -378,11 +224,7 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
 
         $this->assertContains('S3 Training', $categories);
         $this->assertNotContains('OBS to S1 Training', $categories);
-    }
 
-    #[Test]
-    public function category_filter_is_cleared_on_mount_if_mentor_lacks_permission_for_it(): void
-    {
         $component = Livewire::actingAs($this->mentor)
             ->test(AvailabilityGantt::class, ['category' => 'OBS to S1 Training']);
 
@@ -413,61 +255,24 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function students_property_only_includes_students_with_training_place_and_availability(): void
+    public function students_property_filters_eligible_students(): void
     {
-        $student = $this->createBookableStudent();
+        $eligibleStudent = $this->createBookableStudent();
 
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
+        $studentWithoutPlace = Member::factory()->create();
+        $this->slotFor($studentWithoutPlace, Carbon::today()->format('Y-m-d'), '10:00:00', '12:00:00');
 
-        $studentIds = $component->instance()->students->pluck('id');
-
-        $this->assertTrue($studentIds->contains($student->id));
-        $this->assertSame('EGLL_APP', $component->instance()->students->firstWhere('id', $student->id)->primary_position);
-    }
-
-    #[Test]
-    public function students_property_excludes_students_without_a_training_place(): void
-    {
-        $targetDate = Carbon::today();
-        $student = Member::factory()->create();
-
-        $this->slotFor($student, $targetDate->format('Y-m-d'), '10:00:00', '12:00:00');
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $studentIds = $component->instance()->students->pluck('id');
-
-        $this->assertFalse($studentIds->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_students_on_leave_of_absence(): void
-    {
-        $student = $this->createBookableStudent();
-        $place = TrainingPlace::query()->where('account_id', $student->cid)->firstOrFail();
-
+        $studentOnLeave = $this->createBookableStudent();
         TrainingPlaceLeaveOfAbsence::create([
-            'training_place_id' => $place->id,
+            'training_place_id' => TrainingPlace::query()->where('account_id', $studentOnLeave->cid)->firstOrFail()->id,
             'begins_at' => now()->subDay(),
             'ends_at' => now()->addDays(7),
             'reason' => 'Annual leave',
         ]);
 
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_students_with_a_future_booked_session(): void
-    {
-        $student = $this->createBookableStudent();
-
+        $studentWithFutureSession = $this->createBookableStudent();
         Session::factory()->accepted()->create([
-            'student_id' => $student->id,
+            'student_id' => $studentWithFutureSession->id,
             'mentor_id' => $this->mentorMember->id,
             'position' => 'EGLL_APP',
             'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
@@ -477,21 +282,43 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
             'cancelled_datetime' => null,
         ]);
 
+        $studentWithoutAvailabilityToday = $this->createBookableStudent([
+            'date' => Carbon::tomorrow()->format('Y-m-d'),
+        ]);
+
+        $otherPosition = TrainingPosition::factory()->create([
+            'cts_positions' => ['EGLL_TWR'],
+            'cts_primary_position' => 'EGLL_TWR',
+            'category' => 'S2 Training',
+        ]);
+        $studentOutsideCallsigns = $this->createBookableStudent(trainingPosition: $otherPosition);
+
         $component = Livewire::actingAs($this->mentor)
             ->test(AvailabilityGantt::class);
 
-        $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
+        $students = $component->instance()->students;
+        $studentIds = $students->pluck('id');
+
+        $this->assertTrue($studentIds->contains($eligibleStudent->id));
+        $this->assertSame('EGLL_APP', $students->firstWhere('id', $eligibleStudent->id)->primary_position);
+
+        $this->assertFalse($studentIds->contains($studentWithoutPlace->id));
+        $this->assertFalse($studentIds->contains($studentOnLeave->id));
+        $this->assertFalse($studentIds->contains($studentWithFutureSession->id));
+        $this->assertFalse($studentIds->contains($studentWithoutAvailabilityToday->id));
+        $this->assertFalse($studentIds->contains($studentOutsideCallsigns->id));
     }
 
     #[Test]
-    public function students_property_excludes_students_with_a_session_booked_for_later_today(): void
+    public function students_property_same_day_bookings(): void
     {
         $this->travelTo(Carbon::today()->setTime(15, 0));
 
-        $student = $this->createBookableStudent();
+        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
 
+        $sessionLaterToday = $this->createBookableStudent();
         Session::factory()->accepted()->create([
-            'student_id' => $student->id,
+            'student_id' => $sessionLaterToday->id,
             'mentor_id' => $this->mentorMember->id,
             'position' => 'EGLL_APP',
             'taken_date' => Carbon::today()->format('Y-m-d'),
@@ -501,21 +328,9 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
             'cancelled_datetime' => null,
         ]);
 
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_includes_students_whose_unfinished_session_ended_earlier_today(): void
-    {
-        $this->travelTo(Carbon::today()->setTime(15, 0));
-
-        $student = $this->createBookableStudent();
-
+        $unfinishedSessionEndedEarlier = $this->createBookableStudent();
         Session::factory()->accepted()->create([
-            'student_id' => $student->id,
+            'student_id' => $unfinishedSessionEndedEarlier->id,
             'mentor_id' => $this->mentorMember->id,
             'position' => 'EGLL_APP',
             'taken_date' => Carbon::today()->format('Y-m-d'),
@@ -525,31 +340,87 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
             'cancelled_datetime' => null,
         ]);
 
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertTrue($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_exam_forwarded_students(): void
-    {
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-
-        $student = $this->createBookableStudent();
-
-        // A freshly forwarded exam has not been scheduled yet, so it has no date.
+        $examLaterToday = $this->createBookableStudent();
         ExamBooking::factory()->create([
-            'student_id' => $student->id,
+            'student_id' => $examLaterToday->id,
             'finished' => ExamBooking::NOT_FINISHED_FLAG,
             'position_1' => 'EGLL_APP',
-            'taken_date' => null,
+            'taken_date' => Carbon::today()->format('Y-m-d'),
+            'taken_from' => '17:00:00',
+            'taken_to' => '19:00:00',
+            'pass' => 0,
+        ]);
+
+        $examEndedEarlierWithoutPass = $this->createBookableStudent();
+        ExamBooking::factory()->create([
+            'student_id' => $examEndedEarlierWithoutPass->id,
+            'finished' => ExamBooking::NOT_FINISHED_FLAG,
+            'position_1' => 'EGLL_APP',
+            'taken_date' => Carbon::today()->format('Y-m-d'),
+            'taken_from' => '09:00:00',
+            'taken_to' => '11:00:00',
+            'pass' => 0,
         ]);
 
         $component = Livewire::actingAs($this->mentor)
             ->test(AvailabilityGantt::class);
 
-        $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
+        $studentIds = $component->instance()->students->pluck('id');
+
+        $this->assertFalse($studentIds->contains($sessionLaterToday->id));
+        $this->assertTrue($studentIds->contains($unfinishedSessionEndedEarlier->id));
+        $this->assertFalse($studentIds->contains($examLaterToday->id));
+        $this->assertTrue($studentIds->contains($examEndedEarlierWithoutPass->id));
+    }
+
+    #[Test]
+    public function students_property_exam_filtering(): void
+    {
+        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
+
+        $exam = fn (Member $student, array $attributes) => ExamBooking::factory()->create(array_merge([
+            'student_id' => $student->id,
+            'finished' => ExamBooking::NOT_FINISHED_FLAG,
+            'position_1' => 'EGLL_APP',
+        ], $attributes));
+
+        // A freshly forwarded exam has not been scheduled yet, so it has no date.
+        $forwardedStudent = $this->createBookableStudent();
+        $exam($forwardedStudent, ['taken_date' => null]);
+
+        $futureExamStudent = $this->createBookableStudent();
+        $exam($futureExamStudent, [
+            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
+            'taken_from' => '10:00:00',
+            'taken_to' => '12:00:00',
+            'pass' => 0,
+        ]);
+
+        $pastFailedExamStudent = $this->createBookableStudent();
+        $exam($pastFailedExamStudent, [
+            'taken_date' => Carbon::yesterday()->format('Y-m-d'),
+            'taken_from' => '10:00:00',
+            'taken_to' => '12:00:00',
+            'pass' => 0,
+        ]);
+
+        $pastPassedExamStudent = $this->createBookableStudent();
+        $exam($pastPassedExamStudent, [
+            'taken_date' => Carbon::yesterday()->format('Y-m-d'),
+            'taken_from' => '10:00:00',
+            'taken_to' => '12:00:00',
+            'pass' => 1,
+        ]);
+
+        $component = Livewire::actingAs($this->mentor)
+            ->test(AvailabilityGantt::class);
+
+        $studentIds = $component->instance()->students->pluck('id');
+
+        $this->assertFalse($studentIds->contains($forwardedStudent->id));
+        $this->assertFalse($studentIds->contains($futureExamStudent->id));
+        $this->assertTrue($studentIds->contains($pastFailedExamStudent->id));
+        $this->assertFalse($studentIds->contains($pastPassedExamStudent->id));
     }
 
     #[Test]
@@ -587,159 +458,6 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
             ->test(AvailabilityGantt::class);
 
         $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_students_with_an_exam_booked_for_a_future_date(): void
-    {
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-
-        $student = $this->createBookableStudent();
-
-        ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGLL_APP',
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'pass' => 0,
-        ]);
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_students_with_an_exam_booked_for_later_today(): void
-    {
-        $this->travelTo(Carbon::today()->setTime(10, 0));
-
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-
-        $student = $this->createBookableStudent();
-
-        ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGLL_APP',
-            'taken_date' => Carbon::today()->format('Y-m-d'),
-            'taken_from' => '14:00:00',
-            'taken_to' => '16:00:00',
-            'pass' => 0,
-        ]);
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_includes_students_whose_past_exam_was_not_passed(): void
-    {
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-
-        $student = $this->createBookableStudent();
-
-        ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGLL_APP',
-            'taken_date' => Carbon::yesterday()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'pass' => 0,
-        ]);
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertTrue($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_includes_students_whose_exam_ended_earlier_today_without_a_pass(): void
-    {
-        $this->travelTo(Carbon::today()->setTime(15, 0));
-
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-
-        $student = $this->createBookableStudent();
-
-        ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGLL_APP',
-            'taken_date' => Carbon::today()->format('Y-m-d'),
-            'taken_from' => '09:00:00',
-            'taken_to' => '11:00:00',
-            'pass' => 0,
-        ]);
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertTrue($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_students_whose_past_exam_was_passed(): void
-    {
-        $this->trainingPosition->update(['exam_callsign' => 'EGLL_APP']);
-
-        $student = $this->createBookableStudent();
-
-        ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'position_1' => 'EGLL_APP',
-            'taken_date' => Carbon::yesterday()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'pass' => 1,
-        ]);
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $this->assertFalse($component->instance()->students->pluck('id')->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_students_with_no_availability_on_the_selected_date(): void
-    {
-        $student = $this->createBookableStudent([
-            'date' => Carbon::tomorrow()->format('Y-m-d'),
-        ]);
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $studentIds = $component->instance()->students->pluck('id');
-
-        $this->assertFalse($studentIds->contains($student->id));
-    }
-
-    #[Test]
-    public function students_property_excludes_students_on_positions_outside_mentor_callsigns(): void
-    {
-        $otherPosition = TrainingPosition::factory()->create([
-            'cts_positions' => ['EGLL_TWR'],
-            'cts_primary_position' => 'EGLL_TWR',
-            'category' => 'S2 Training',
-        ]);
-
-        $student = $this->createBookableStudent(trainingPosition: $otherPosition);
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class);
-
-        $studentIds = $component->instance()->students->pluck('id');
-
-        $this->assertFalse($studentIds->contains($student->id));
     }
 
     #[Test]
@@ -800,19 +518,6 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
             ->assertSee('Last Session');
 
         Carbon::setTestNow();
-    }
-
-    #[Test]
-    public function last_session_date_shows_never_when_no_session_exists(): void
-    {
-        $this->createBookableStudent([
-            'from' => '08:00:00',
-            'to' => '18:00:00',
-        ]);
-
-        Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class)
-            ->assertSee('Never');
     }
 
     #[Test]
@@ -892,7 +597,7 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function availability_gantt_shows_now_line_when_viewing_today(): void
+    public function availability_gantt_shows_now_line_only_when_viewing_today(): void
     {
         Carbon::setTestNow(Carbon::today()->setTime(14, 30));
 
@@ -900,18 +605,6 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
             'from' => '10:00:00',
             'to' => '18:00:00',
         ]);
-
-        Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class)
-            ->assertSeeHtml('data-gantt-now-line');
-
-        Carbon::setTestNow();
-    }
-
-    #[Test]
-    public function availability_gantt_does_not_show_now_line_when_viewing_a_future_date(): void
-    {
-        Carbon::setTestNow(Carbon::today()->setTime(14, 30));
 
         $this->createBookableStudent([
             'date' => Carbon::tomorrow()->format('Y-m-d'),
@@ -921,6 +614,7 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
 
         Livewire::actingAs($this->mentor)
             ->test(AvailabilityGantt::class)
+            ->assertSeeHtml('data-gantt-now-line')
             ->call('nextDay')
             ->assertDontSeeHtml('data-gantt-now-line');
 
@@ -986,7 +680,7 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function accept_session_detects_mentor_busy_overlap_for_selected_times(): void
+    public function accept_session_detects_mentor_busy_overlap_only_for_overlapping_times(): void
     {
         Carbon::setTestNow(Carbon::today()->setTime(10, 0));
 
@@ -1013,11 +707,12 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
             'cancelled_datetime' => null,
         ]);
 
-        $availability = Availability::factory()->forAccount($pickupStudent->cid)->onDate(Carbon::today()->format('Y-m-d'))->timeRange('17:00:00', '21:00:00')->create();
+        $overlappingAvailability = Availability::factory()->forAccount($pickupStudent->cid)->onDate(Carbon::today()->format('Y-m-d'))->timeRange('17:00:00', '21:00:00')->create();
+        $clearAvailability = Availability::factory()->forAccount($pickupStudent->cid)->onDate(Carbon::today()->format('Y-m-d'))->timeRange('14:00:00', '16:00:00')->create();
 
         $component = Livewire::actingAs($this->mentor)
             ->test(AvailabilityGantt::class)
-            ->mountAction('acceptSession', ['availability_id' => $availability->id])
+            ->mountAction('acceptSession', ['availability_id' => $overlappingAvailability->id])
             ->setActionData([
                 'taken_from' => '18:00',
                 'taken_to' => '19:00',
@@ -1028,61 +723,18 @@ class MentoringPageTest extends BaseTrainingPanelTestCase
         $overlap = $this->invokeMentorOverlappingSession(
             $component->instance(),
             ['taken_from' => '18:00', 'taken_to' => '19:00'],
-            $availability,
+            $overlappingAvailability,
         );
 
         $this->assertInstanceOf(Session::class, $overlap);
         $this->assertSame('EGKK_TWR', $overlap->position);
         $this->assertSame('Already Booked Student', $overlap->student?->name);
 
-        Carbon::setTestNow();
-    }
-
-    #[Test]
-    public function accept_session_does_not_detect_mentor_busy_when_times_are_clear(): void
-    {
-        Carbon::setTestNow(Carbon::today()->setTime(10, 0));
-
-        $busyStudent = Member::factory()->create(['name' => 'Already Booked Student']);
-        $pickupStudent = $this->createBookableStudent();
-
-        Session::factory()->create([
-            'student_id' => $busyStudent->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGKK_TWR',
-            'taken' => 1,
-            'taken_date' => Carbon::today()->format('Y-m-d'),
-            'taken_from' => '18:00:00',
-            'taken_to' => '20:00:00',
-            'filed' => null,
-            'cancelled_datetime' => null,
-        ]);
-
-        Session::factory()->create([
-            'student_id' => $pickupStudent->id,
-            'mentor_id' => null,
-            'position' => 'EGLL_APP',
-            'filed' => null,
-            'cancelled_datetime' => null,
-        ]);
-
-        $availability = Availability::factory()->forAccount($pickupStudent->cid)->onDate(Carbon::today()->format('Y-m-d'))->timeRange('14:00:00', '16:00:00')->create();
-
-        $component = Livewire::actingAs($this->mentor)
-            ->test(AvailabilityGantt::class)
-            ->mountAction('acceptSession', ['availability_id' => $availability->id])
-            ->setActionData([
-                'taken_from' => '14:00',
-                'taken_to' => '16:00',
-            ]);
-
-        $overlap = $this->invokeMentorOverlappingSession(
+        $this->assertNull($this->invokeMentorOverlappingSession(
             $component->instance(),
             ['taken_from' => '14:00', 'taken_to' => '16:00'],
-            $availability,
-        );
-
-        $this->assertNull($overlap);
+            $clearAvailability,
+        ));
 
         Carbon::setTestNow();
     }

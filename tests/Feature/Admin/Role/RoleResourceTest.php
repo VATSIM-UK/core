@@ -5,23 +5,17 @@ namespace Tests\Feature\Admin\Role;
 use App\Filament\Admin\Resources\Roles\Pages\EditRole;
 use App\Filament\Admin\Resources\Roles\Pages\ListRoles;
 use App\Filament\Admin\Resources\Roles\Pages\ViewRole;
-use App\Filament\Admin\Resources\Roles\RoleResource;
-use App\Policies\RolePolicy;
 use App\Services\Roles\DelegateRoleManagementService;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
-use Tests\Feature\Admin\BaseAdminResourceTestCase;
+use Tests\Feature\Admin\BaseAdminTestCase;
 
-class RoleResourceTest extends BaseAdminResourceTestCase
+class RoleResourceTest extends BaseAdminTestCase
 {
-    protected static ?string $resourceClass = RoleResource::class;
-
-    protected ?string $policy = RolePolicy::class;
-
     #[Test]
-    public function it_hides_sync_discord_table_action_without_role_sync_discord_permission(): void
+    public function it_shows_sync_discord_table_action_only_with_role_sync_discord_permission(): void
     {
         $role = Role::create(['name' => 'Role For Sync Discord Visibility', 'guard_name' => 'web']);
 
@@ -30,6 +24,12 @@ class RoleResourceTest extends BaseAdminResourceTestCase
         Livewire::test(ListRoles::class)
             ->assertSuccessful()
             ->assertTableActionHidden('syncDiscord', $role);
+
+        $this->actingAsAdminUser(['role.sync-discord.*']);
+
+        Livewire::test(ListRoles::class)
+            ->assertSuccessful()
+            ->assertTableActionVisible('syncDiscord', $role);
     }
 
     #[Test]
@@ -45,18 +45,6 @@ class RoleResourceTest extends BaseAdminResourceTestCase
             ->assertCanSeeTableRecords([$alpha, $zulu], inOrder: true)
             ->sortTable('name', 'desc')
             ->assertCanSeeTableRecords([$zulu, $alpha], inOrder: true);
-    }
-
-    #[Test]
-    public function it_shows_sync_discord_table_action_with_role_sync_discord_permission(): void
-    {
-        $role = Role::create(['name' => 'Role For Sync Discord Visible', 'guard_name' => 'web']);
-
-        $this->actingAsAdminUser(['role.view.*', 'role.sync-discord.*']);
-
-        Livewire::test(ListRoles::class)
-            ->assertSuccessful()
-            ->assertTableActionVisible('syncDiscord', $role);
     }
 
     #[Test]
@@ -142,7 +130,7 @@ class RoleResourceTest extends BaseAdminResourceTestCase
     }
 
     #[Test]
-    public function it_lists_assigned_permissions_for_a_delegated_role_manager(): void
+    public function it_lists_assigned_permissions_only_for_roles_a_delegated_manager_manages(): void
     {
         $service = new DelegateRoleManagementService;
         $role = $this->roleWithPermissions();
@@ -163,6 +151,12 @@ class RoleResourceTest extends BaseAdminResourceTestCase
             ->assertForbidden();
 
         Livewire::test(ListRoles::class)
+            ->assertForbidden();
+
+        $other = Role::create(['name' => 'Unmanaged Role', 'guard_name' => 'web']);
+        $service->createDelegatePermission($other);
+
+        Livewire::test(ViewRole::class, ['record' => $other->id])
             ->assertForbidden();
     }
 
@@ -197,25 +191,7 @@ class RoleResourceTest extends BaseAdminResourceTestCase
     }
 
     #[Test]
-    public function it_forbids_a_delegated_manager_from_viewing_a_role_they_do_not_manage(): void
-    {
-        $service = new DelegateRoleManagementService;
-        $role = $this->roleWithPermissions();
-        $other = Role::create(['name' => 'Unmanaged Role', 'guard_name' => 'web']);
-
-        $service->createDelegatePermission($role);
-        $service->createDelegatePermission($other);
-
-        $this->actingAsAdminUser([
-            $service->delegatePermissionName($role),
-        ]);
-
-        Livewire::test(ViewRole::class, ['record' => $other->id])
-            ->assertForbidden();
-    }
-
-    #[Test]
-    public function it_lists_assigned_permissions_for_a_role_viewer(): void
+    public function it_lists_assigned_permissions_for_a_role_viewer_and_shows_edit_only_to_an_editor(): void
     {
         $role = $this->roleWithPermissions();
 
@@ -225,30 +201,19 @@ class RoleResourceTest extends BaseAdminResourceTestCase
             ->assertSuccessful()
             ->assertSeeInOrder(['account.ban.create', 'account.view-insensitive.*'])
             ->assertActionHidden('edit');
-    }
 
-    #[Test]
-    public function it_shows_the_edit_action_to_a_role_editor(): void
-    {
-        $role = $this->roleWithPermissions();
+        $emptyRole = Role::create(['name' => 'Role Without Permissions', 'guard_name' => 'web']);
 
-        $this->actingAsAdminUser(['role.view.*', 'role.edit.*']);
+        Livewire::test(ViewRole::class, ['record' => $emptyRole->id])
+            ->assertSuccessful()
+            ->assertSee('This role has no permissions.');
+
+        // A role editor sees the edit action.
+        $this->actingAsAdminUser(['role.edit.*']);
 
         Livewire::test(ViewRole::class, ['record' => $role->id])
             ->assertSuccessful()
             ->assertActionVisible('edit');
-    }
-
-    #[Test]
-    public function it_shows_a_placeholder_when_a_role_has_no_permissions(): void
-    {
-        $role = Role::create(['name' => 'Role Without Permissions', 'guard_name' => 'web']);
-
-        $this->actingAsAdminUser(['role.view.*']);
-
-        Livewire::test(ViewRole::class, ['record' => $role->id])
-            ->assertSuccessful()
-            ->assertSee('This role has no permissions.');
     }
 
     private function roleWithPermissions(): Role

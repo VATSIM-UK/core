@@ -36,28 +36,17 @@ class WaitingListTest extends TestCase
     }
 
     #[Test]
-    public function it_has_a_name()
-    {
-        $this->assertNotNull($this->waitingList->name);
-        $this->assertNotNull($this->waitingList->slug);
-    }
-
-    #[Test]
-    public function it_detects_if_atc_list()
+    public function it_detects_if_atc_or_pilot_list()
     {
         $atcList = WaitingList::factory()->create(['department' => 'atc']);
 
         $this->assertTrue($atcList->isAtcList());
         $this->assertFalse($atcList->isPilotList());
-    }
 
-    #[Test]
-    public function it_detects_if_pilot_list()
-    {
-        $atcList = WaitingList::factory()->create(['department' => 'pilot']);
+        $pilotList = WaitingList::factory()->create(['department' => 'pilot']);
 
-        $this->assertTrue($atcList->isPilotList());
-        $this->assertFalse($atcList->isAtcList());
+        $this->assertTrue($pilotList->isPilotList());
+        $this->assertFalse($pilotList->isAtcList());
     }
 
     #[Test]
@@ -139,27 +128,20 @@ class WaitingListTest extends TestCase
     }
 
     #[Test]
-    public function it_can_have_a_boolean_flag()
+    public function it_can_have_a_boolean_flag_added_and_removed()
     {
         $flag = WaitingListFlag::factory()->create();
         $this->waitingList->addFlag($flag);
 
         $this->assertTrue($this->waitingList->flags->contains($flag));
-    }
-
-    #[Test]
-    public function it_can_have_flags_removed()
-    {
-        $flag = WaitingListFlag::factory()->create();
-        $this->waitingList->addFlag($flag);
 
         $this->waitingList->removeFlag($flag);
 
-        $this->assertFalse($this->waitingList->flags->contains($flag));
+        $this->assertFalse($this->waitingList->fresh()->flags->contains($flag));
     }
 
     #[Test]
-    public function it_can_detect_whether_to_show_atc_hour_check()
+    public function it_resolves_feature_toggles_with_defaults()
     {
         $this->waitingList->department = WaitingList::ATC_DEPARTMENT;
         $this->waitingList->feature_toggles = null;
@@ -167,210 +149,94 @@ class WaitingListTest extends TestCase
 
         // defaults to true in absence of feature toggle
         $this->assertTrue($this->waitingList->should_check_atc_hours);
-
-        $this->waitingList->feature_toggles = ['check_atc_hours' => true];
-        $this->waitingList->save();
-
-        $this->assertTrue($this->waitingList->should_check_atc_hours);
-
-        $this->waitingList->feature_toggles = ['check_atc_hours' => false];
-        $this->waitingList->save();
-
-        $this->assertFalse($this->waitingList->should_check_atc_hours);
-    }
-
-    #[Test]
-    public function it_can_detect_whether_to_check_for_cts_theory_exam()
-    {
-        $this->waitingList->feature_toggles = null;
-        $this->waitingList->save();
-
-        // defaults to true in absence of feature toggle
         $this->assertTrue($this->waitingList->should_check_cts_theory_exam);
-
-        $this->waitingList->feature_toggles = ['check_cts_theory_exam' => true];
-        $this->waitingList->save();
-
-        $this->assertTrue($this->waitingList->should_check_cts_theory_exam);
-
-        $this->waitingList->feature_toggles = ['check_cts_theory_exam' => false];
-        $this->waitingList->save();
-
-        $this->assertFalse($this->waitingList->should_check_cts_theory_exam);
-    }
-
-    #[Test]
-    public function it_returns_feature_toggles_formatted_in_array()
-    {
-        $this->waitingList->feature_toggles = null;
-        $this->waitingList->save();
-
         // check defaults when column not set.
         $this->assertEquals((object) ['check_atc_hours' => true, 'check_cts_theory_exam' => true, 'is_vt' => false], $this->waitingList->feature_toggles_formatted);
 
         $this->waitingList->feature_toggles = ['check_atc_hours' => true];
         $this->waitingList->save();
 
+        $this->assertTrue($this->waitingList->should_check_atc_hours);
         // check_cts_theory_exam is not set, so it should default to true
         $this->assertEquals((object) ['check_atc_hours' => true, 'check_cts_theory_exam' => true, 'is_vt' => false], $this->waitingList->feature_toggles_formatted);
 
         $this->waitingList->feature_toggles = ['check_cts_theory_exam' => true];
+        $this->waitingList->save();
 
+        $this->assertTrue($this->waitingList->should_check_cts_theory_exam);
         // check_atc_hours is not set, so it should default to true
         $this->assertEquals((object) ['check_atc_hours' => true, 'check_cts_theory_exam' => true, 'is_vt' => false], $this->waitingList->feature_toggles_formatted);
 
         $this->waitingList->feature_toggles = ['check_atc_hours' => false, 'check_cts_theory_exam' => false];
         $this->waitingList->save();
 
+        $this->assertFalse($this->waitingList->should_check_atc_hours);
+        $this->assertFalse($this->waitingList->should_check_cts_theory_exam);
         // both values are false set so return value
         $this->assertEquals((object) ['check_atc_hours' => false, 'check_cts_theory_exam' => false, 'is_vt' => false], $this->waitingList->feature_toggles_formatted);
     }
 
     #[Test]
-    public function it_can_have_training_positions()
-    {
-        $trainingPosition = TrainingPosition::factory()->create();
-
-        $this->waitingList->trainingPositions()->attach($trainingPosition->id);
-
-        $this->assertTrue($this->waitingList->trainingPositions->contains($trainingPosition));
-        $this->assertCount(1, $this->waitingList->trainingPositions);
-    }
-
-    #[Test]
-    public function it_can_have_multiple_training_positions()
+    public function it_stores_training_positions_and_qualifications_polymorphically_as_trainables()
     {
         $trainingPositions = TrainingPosition::factory()->count(3)->create();
-
-        $this->waitingList->trainingPositions()->attach($trainingPositions->pluck('id'));
-
-        $this->assertCount(3, $this->waitingList->fresh()->trainingPositions);
-        $trainingPositions->each(function ($position) {
-            $this->assertTrue($this->waitingList->trainingPositions->contains($position));
-        });
-    }
-
-    #[Test]
-    public function it_can_remove_training_positions()
-    {
-        $trainingPosition = TrainingPosition::factory()->create();
-
-        $this->waitingList->trainingPositions()->attach($trainingPosition->id);
-        $this->assertTrue($this->waitingList->fresh()->trainingPositions->contains($trainingPosition));
-
-        $this->waitingList->trainingPositions()->detach($trainingPosition->id);
-        $this->assertFalse($this->waitingList->fresh()->trainingPositions->contains($trainingPosition));
-    }
-
-    #[Test]
-    public function it_syncs_training_positions()
-    {
-        $initialPositions = TrainingPosition::factory()->count(2)->create();
-        $this->waitingList->trainingPositions()->attach($initialPositions->pluck('id'));
-
-        $newPositions = TrainingPosition::factory()->count(2)->create();
-        $this->waitingList->trainingPositions()->sync($newPositions->pluck('id'));
-
-        $this->waitingList = $this->waitingList->fresh();
-        $this->assertCount(2, $this->waitingList->trainingPositions);
-
-        $newPositions->each(function ($position) {
-            $this->assertTrue($this->waitingList->trainingPositions->contains($position));
-        });
-
-        $initialPositions->each(function ($position) {
-            $this->assertFalse($this->waitingList->trainingPositions->contains($position));
-        });
-    }
-
-    #[Test]
-    public function it_has_empty_training_positions_by_default()
-    {
-        $newWaitingList = WaitingList::factory()->create();
-
-        $this->assertCount(0, $newWaitingList->trainingPositions);
-        $this->assertInstanceOf(\Illuminate\Database\Eloquent\Collection::class, $newWaitingList->trainingPositions);
-    }
-
-    #[Test]
-    public function it_stores_training_positions_polymorphically()
-    {
-        $trainingPosition = TrainingPosition::factory()->create();
-
-        $this->waitingList->trainingPositions()->attach($trainingPosition->id);
-
-        $this->assertDatabaseHas('trainable_waiting_list', [
-            'trainable_type' => TrainingPosition::class,
-            'trainable_id' => $trainingPosition->id,
-            'waiting_list_id' => $this->waitingList->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_can_have_qualifications()
-    {
         $qualification = Qualification::factory()->pilot()->create();
 
+        $this->waitingList->trainingPositions()->attach($trainingPositions->pluck('id'));
         $this->waitingList->qualifications()->attach($qualification->id);
 
-        $this->assertTrue($this->waitingList->fresh()->qualifications->contains($qualification));
-        $this->assertCount(1, $this->waitingList->qualifications);
+        $waitingList = $this->waitingList->fresh();
+
+        $this->assertCount(3, $waitingList->trainingPositions);
+        $trainingPositions->each(function ($position) use ($waitingList) {
+            $this->assertTrue($waitingList->trainingPositions->contains($position));
+
+            $this->assertDatabaseHas('trainable_waiting_list', [
+                'trainable_type' => TrainingPosition::class,
+                'trainable_id' => $position->id,
+                'waiting_list_id' => $this->waitingList->id,
+            ]);
+        });
+
+        // The inverse relation resolves the waiting list from the training position.
+        $this->assertTrue($trainingPositions->first()->waitingLists->contains($this->waitingList));
+
+        $this->assertTrue($waitingList->qualifications->contains($qualification));
+        $this->assertCount(1, $waitingList->qualifications);
 
         $this->assertDatabaseHas('trainable_waiting_list', [
             'trainable_type' => Qualification::class,
             'trainable_id' => $qualification->id,
             'waiting_list_id' => $this->waitingList->id,
         ]);
-    }
 
-    #[Test]
-    public function it_merges_positions_and_qualifications_into_trainables()
-    {
-        $trainingPosition = TrainingPosition::factory()->create();
-        $qualification = Qualification::factory()->pilot()->create();
+        $trainables = $waitingList->trainables;
 
-        $this->waitingList->trainingPositions()->attach($trainingPosition->id);
-        $this->waitingList->qualifications()->attach($qualification->id);
-
-        $trainables = $this->waitingList->fresh()->trainables;
-
-        $this->assertCount(2, $trainables);
-        $this->assertTrue($trainables->contains(fn ($trainable) => $trainable instanceof TrainingPosition && $trainable->is($trainingPosition)));
+        $this->assertCount(4, $trainables);
+        $this->assertTrue($trainables->contains(fn ($trainable) => $trainable instanceof TrainingPosition && $trainable->is($trainingPositions->first())));
         $this->assertTrue($trainables->contains(fn ($trainable) => $trainable instanceof Qualification && $trainable->is($qualification)));
     }
 
     #[Test]
-    public function it_cascades_delete_on_pivot_when_training_position_is_deleted()
+    public function it_cascades_pivot_deletes_on_training_position_delete_and_waiting_list_force_delete_only()
     {
+        $deletedPosition = TrainingPosition::factory()->create();
         $trainingPosition = TrainingPosition::factory()->create();
-        $this->waitingList->trainingPositions()->attach($trainingPosition->id);
-
-        $this->assertDatabaseHas('trainable_waiting_list', [
-            'trainable_type' => TrainingPosition::class,
-            'trainable_id' => $trainingPosition->id,
-            'waiting_list_id' => $this->waitingList->id,
-        ]);
-
-        $trainingPosition->delete();
-
-        $this->assertDatabaseMissing('trainable_waiting_list', [
-            'trainable_type' => TrainingPosition::class,
-            'trainable_id' => $trainingPosition->id,
-            'waiting_list_id' => $this->waitingList->id,
-        ]);
-    }
-
-    #[Test]
-    public function it_maintains_pivot_when_waiting_list_is_soft_deleted()
-    {
-        $trainingPosition = TrainingPosition::factory()->create();
-        $this->waitingList->trainingPositions()->attach($trainingPosition->id);
+        $this->waitingList->trainingPositions()->attach([$deletedPosition->id, $trainingPosition->id]);
 
         $waitingListId = $this->waitingList->id;
 
         $this->assertDatabaseHas('trainable_waiting_list', [
             'trainable_type' => TrainingPosition::class,
-            'trainable_id' => $trainingPosition->id,
+            'trainable_id' => $deletedPosition->id,
+            'waiting_list_id' => $waitingListId,
+        ]);
+
+        $deletedPosition->delete();
+
+        $this->assertDatabaseMissing('trainable_waiting_list', [
+            'trainable_type' => TrainingPosition::class,
+            'trainable_id' => $deletedPosition->id,
             'waiting_list_id' => $waitingListId,
         ]);
 

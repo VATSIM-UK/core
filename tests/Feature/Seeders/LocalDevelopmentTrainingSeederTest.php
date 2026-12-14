@@ -28,7 +28,7 @@ class LocalDevelopmentTrainingSeederTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_seeds_local_development_training_data(): void
+    public function it_seeds_local_development_training_data_idempotently(): void
     {
         $this->seed(LocalDevelopmentTrainingSeeder::class);
 
@@ -143,12 +143,8 @@ class LocalDevelopmentTrainingSeederTest extends TestCase
         $this->assertTrue(
             Account::findOrFail(DevTrainingPersonas::MENTOR_CONDUCT_CID)->hasPermissionTo('training.beta'),
         );
-    }
 
-    #[Test]
-    public function it_is_idempotent(): void
-    {
-        $this->seed(LocalDevelopmentTrainingSeeder::class);
+        // Seeding again is idempotent.
         $positionCount = TrainingPosition::query()->count();
         $staffEmail = Account::findOrFail(DevTrainingPersonas::STAFF_CID)->email;
 

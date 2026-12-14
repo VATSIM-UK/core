@@ -11,16 +11,12 @@ use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Models\Training\WaitingList;
 use Filament\Resources\Pages\ViewRecord;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class QualificationTrainingPlaceFromWaitingListTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     private function pilotQualification(): Qualification
     {
         return Qualification::firstWhere('code', 'PPL')
@@ -40,8 +36,6 @@ class QualificationTrainingPlaceFromWaitingListTest extends BaseTrainingPanelTes
     #[Test]
     public function it_can_offer_a_qualification_backed_training_place_from_a_pilot_list(): void
     {
-        Notification::fake();
-
         $qualification = $this->pilotQualification();
         $waitingList = $this->pilotWaitingListWithQualification($qualification);
 
@@ -107,88 +101,69 @@ class QualificationTrainingPlaceFromWaitingListTest extends BaseTrainingPanelTes
     }
 
     #[Test]
-    public function it_rejects_a_trainable_that_is_not_attached_to_the_waiting_list_on_manual_setup(): void
+    public function it_rejects_trainables_that_are_not_attached_to_the_waiting_list(): void
     {
         $attachedQualification = $this->pilotQualification();
         $unattachedQualification = Qualification::firstWhere('code', 'IR')
             ?? Qualification::factory()->create(['code' => 'IR', 'type' => 'pilot']);
 
-        $waitingList = $this->pilotWaitingListWithQualification($attachedQualification);
+        $pilotList = $this->pilotWaitingListWithQualification($attachedQualification);
 
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
-        $waitingListAccount = $waitingList->addToWaitingList($student, $this->privacc);
+        $pilotStudent = Account::factory()->create();
+        Member::factory()->create(['cid' => $pilotStudent->id]);
+        $pilotListAccount = $pilotList->addToWaitingList($pilotStudent, $this->privacc);
 
+        // Unattached qualification on manual setup
         Livewire::actingAs($this->privacc)
             ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
+                'ownerRecord' => $pilotList,
                 'pageClass' => ViewRecord::class,
             ])
-            ->callTableAction('manualSetupTrainingPlace', $waitingListAccount, [
+            ->callTableAction('manualSetupTrainingPlace', $pilotListAccount, [
                 'trainable' => Qualification::class.'|'.$unattachedQualification->id,
             ])
             ->assertHasTableActionErrors(['trainable']);
 
         $this->assertDatabaseMissing('training_places', [
-            'waiting_list_account_id' => $waitingListAccount->id,
+            'waiting_list_account_id' => $pilotListAccount->id,
         ]);
-    }
 
-    #[Test]
-    public function it_rejects_an_unattached_qualification_on_offer(): void
-    {
-        Notification::fake();
-
-        $attachedQualification = $this->pilotQualification();
-        $unattachedQualification = Qualification::firstWhere('code', 'IR')
-            ?? Qualification::factory()->create(['code' => 'IR', 'type' => 'pilot']);
-
-        $waitingList = $this->pilotWaitingListWithQualification($attachedQualification);
-
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
-        $waitingListAccount = $waitingList->addToWaitingList($student, $this->privacc);
-
+        // Unattached qualification on offer
         Livewire::actingAs($this->privacc)
             ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
+                'ownerRecord' => $pilotList,
                 'pageClass' => ViewRecord::class,
             ])
-            ->callTableAction('offerTrainingPlace', $waitingListAccount, [
+            ->callTableAction('offerTrainingPlace', $pilotListAccount, [
                 'trainable' => Qualification::class.'|'.$unattachedQualification->id,
             ])
             ->assertHasTableActionErrors(['trainable']);
 
         $this->assertDatabaseMissing('training_place_offers', [
-            'waiting_list_account_id' => $waitingListAccount->id,
+            'waiting_list_account_id' => $pilotListAccount->id,
         ]);
-    }
 
-    #[Test]
-    public function it_rejects_an_unattached_training_position_on_offer(): void
-    {
-        Notification::fake();
-
+        // Unattached training position on offer
         $trainingPosition = TrainingPosition::factory()->create();
-        $waitingList = WaitingList::factory()->create();
+        $atcList = WaitingList::factory()->create();
         // Position deliberately not attached to the list
 
-        $student = Account::factory()->create();
-        Member::factory()->create(['cid' => $student->id]);
-        $waitingListAccount = $waitingList->addToWaitingList($student, $this->privacc);
+        $atcStudent = Account::factory()->create();
+        Member::factory()->create(['cid' => $atcStudent->id]);
+        $atcListAccount = $atcList->addToWaitingList($atcStudent, $this->privacc);
 
         Livewire::actingAs($this->privacc)
             ->test(AccountsRelationManager::class, [
-                'ownerRecord' => $waitingList,
+                'ownerRecord' => $atcList,
                 'pageClass' => ViewRecord::class,
             ])
-            ->callTableAction('offerTrainingPlace', $waitingListAccount, [
+            ->callTableAction('offerTrainingPlace', $atcListAccount, [
                 'trainable' => TrainingPosition::class.'|'.$trainingPosition->id,
             ])
             ->assertHasTableActionErrors(['trainable']);
 
         $this->assertDatabaseMissing('training_place_offers', [
-            'waiting_list_account_id' => $waitingListAccount->id,
+            'waiting_list_account_id' => $atcListAccount->id,
         ]);
     }
 }

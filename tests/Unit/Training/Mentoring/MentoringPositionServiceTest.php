@@ -19,7 +19,7 @@ class MentoringPositionServiceTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_returns_same_suffix_top_down_positions_that_exist_in_cts(): void
+    public function it_returns_and_detects_same_suffix_top_down_positions_that_exist_in_cts(): void
     {
         CtsPosition::factory()->create(['callsign' => 'TST_N_CTR']);
         CtsPosition::factory()->create(['callsign' => 'TST_S_CTR']);
@@ -36,10 +36,13 @@ class MentoringPositionServiceTest extends TestCase
                 ]));
         });
 
-        $this->assertSame(
-            ['TST_N_CTR', 'TST_S_CTR'],
-            app(MentoringPositionService::class)->topDownCallsignsFor('TST_CTR')
-        );
+        $service = app(MentoringPositionService::class);
+
+        $this->assertSame(['TST_N_CTR', 'TST_S_CTR'], $service->topDownCallsignsFor('TST_CTR'));
+
+        $this->assertTrue($service->isTopDownOf('TST_CTR', 'TST_S_CTR'));
+        $this->assertFalse($service->isTopDownOf('TST_CTR', 'TST_E_CTR'));
+        $this->assertFalse($service->isTopDownOf('TST_CTR', 'TST_W_CTR'));
     }
 
     #[Test]
@@ -52,25 +55,6 @@ class MentoringPositionServiceTest extends TestCase
         });
 
         $this->assertSame([], app(MentoringPositionService::class)->topDownCallsignsFor('TST_CTR'));
-    }
-
-    #[Test]
-    public function it_detects_whether_a_position_is_a_top_down_of_a_parent(): void
-    {
-        CtsPosition::factory()->create(['callsign' => 'TST_S_CTR']);
-
-        $this->mock(UKCP::class, function (MockInterface $mock) {
-            $mock->shouldReceive('getTopDownPositionsForPosition')
-                ->with('TST_CTR')
-                ->andReturn(collect([
-                    (object) ['callsign' => 'TST_S_CTR'],
-                ]));
-        });
-
-        $service = app(MentoringPositionService::class);
-
-        $this->assertTrue($service->isTopDownOf('TST_CTR', 'TST_S_CTR'));
-        $this->assertFalse($service->isTopDownOf('TST_CTR', 'TST_N_CTR'));
     }
 
     #[Test]

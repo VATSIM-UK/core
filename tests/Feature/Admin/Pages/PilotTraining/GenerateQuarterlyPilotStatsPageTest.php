@@ -20,40 +20,13 @@ class GenerateQuarterlyPilotStatsPageTest extends BaseAdminTestCase
         $this->get(GeneratePilotQuarterlyStats::getUrl())->assertSuccessful();
     }
 
-    public function test_it_generates_stats()
-    {
-        $this->actingAsSuperUser();
-        Livewire::test(GeneratePilotQuarterlyStats::class)
-            ->fillForm([
-                'quarter' => '01-01',
-                'year' => '2020',
-            ])
-            ->call('submit')
-            ->assertOk();
-    }
-
-    public function test_it_returns_session_count()
+    public function test_it_returns_session_and_exam_counts()
     {
         Session::factory()->create([
             'position' => 'P1_PPL(A)',
             'taken_date' => '2020-02-01',
         ]);
 
-        $this->actingAsSuperUser();
-        $component = Livewire::test(GeneratePilotQuarterlyStats::class)
-            ->fillForm([
-                'quarter' => '01-01',
-                'year' => '2020',
-            ])
-            ->call('submit');
-
-        $statistics = $component->get('statistics');
-        $p1Sessions = collect($statistics['P1'])->firstWhere('name', 'P1 Sessions');
-        $this->assertEquals(1, $p1Sessions['value']);
-    }
-
-    public function test_it_returns_exam_count()
-    {
         $booking = ExamBooking::factory()->create([
             'exam' => 'P1',
             'taken_date' => '2020-02-01',
@@ -72,9 +45,12 @@ class GenerateQuarterlyPilotStatsPageTest extends BaseAdminTestCase
                 'quarter' => '01-01',
                 'year' => '2020',
             ])
-            ->call('submit');
+            ->call('submit')
+            ->assertOk();
 
         $statistics = $component->get('statistics');
+        $p1Sessions = collect($statistics['P1'])->firstWhere('name', 'P1 Sessions');
+        $this->assertEquals(1, $p1Sessions['value']);
         $p1Exams = collect($statistics['P1'])->firstWhere('name', 'P1 Exams (total / passes)');
         $this->assertEquals('1 / 1', $p1Exams['value']);
     }

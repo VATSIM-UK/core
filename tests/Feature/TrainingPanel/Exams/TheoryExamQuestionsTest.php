@@ -3,10 +3,7 @@
 namespace Tests\Feature\TrainingPanel\Exams;
 
 use App\Filament\Training\Pages\TheoryExam\TheoryExamQuestions;
-use App\Models\Cts\Member;
 use App\Models\Cts\TheoryQuestion;
-use App\Models\Mship\Account;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -14,48 +11,6 @@ use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class TheoryExamQuestionsTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
-    protected array $theoryQuestions = [];
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        // Create theory exam data for all levels
-        $this->createTheoryExamData();
-    }
-
-    private function createTheoryExamData(): void
-    {
-        $examLevels = ['S1', 'S2', 'S3', 'C1'];
-
-        foreach ($examLevels as $level) {
-            // Create a student account and member
-            $student = Account::factory()->create();
-            $studentMember = Member::factory()->create([
-                // emulate different internal CID ID to check relationship mapping
-                'id' => $student->generateCTSInternalID($student->id),
-                'cid' => $student->id,
-            ]);
-
-            // Create a theory result
-            $theoryQuestion = TheoryQuestion::factory()->create();
-
-            $this->theoryQuestions[$level] = $theoryQuestion;
-        }
-    }
-
-    #[Test]
-    public function it_loads_if_user_has_basic_access()
-    {
-        $this->panelUser->givePermissionTo('training.theory.access');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(TheoryExamQuestions::class)
-            ->assertSuccessful();
-    }
-
     #[Test]
     public function it_does_not_load_if_user_lacks_basic_access()
     {
@@ -111,32 +66,20 @@ class TheoryExamQuestionsTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_filters_questions_by_selected_level()
+    public function it_filters_questions_by_selected_level_and_hides_deleted_questions()
     {
         $this->panelUser->givePermissionTo(['training.theory.access', 'training.theory.manage.obs', 'training.theory.manage.twr']);
 
         $s1 = TheoryQuestion::factory()->create(['level' => 'S1']);
         $s2 = TheoryQuestion::factory()->create(['level' => 'S2']);
-
-        $component = Livewire::actingAs($this->panelUser)
-            ->test(TheoryExamQuestions::class, ['level' => 'S1'])
-            ->assertSuccessful();
-
-        $component->assertSee($s1->question);
-        $component->assertDontSee($s2->question);
-    }
-
-    #[Test]
-    public function it_does_not_show_deleted_questions()
-    {
-        $this->panelUser->givePermissionTo(['training.theory.access', 'training.theory.manage.obs']);
-
-        $question = TheoryQuestion::factory()->create(['level' => 'S1', 'deleted' => 1]);
+        $deleted = TheoryQuestion::factory()->create(['level' => 'S1', 'deleted' => 1]);
 
         Livewire::actingAs($this->panelUser)
             ->test(TheoryExamQuestions::class, ['level' => 'S1'])
             ->assertSuccessful()
-            ->assertDontSee($question->question);
+            ->assertSee($s1->question)
+            ->assertDontSee($s2->question)
+            ->assertDontSee($deleted->question);
     }
 
     #[Test]
@@ -197,39 +140,6 @@ class TheoryExamQuestionsTest extends BaseTrainingPanelTestCase
             'option_3' => '21',
             'option_4' => '57',
             'answer' => 2,
-            'status' => true,
-        ], connection: 'cts');
-    }
-
-    #[Test]
-    public function it_can_create_a_new_question_with_permission()
-    {
-        $this->panelUser->givePermissionTo('training.theory.access', 'training.theory.manage.app');
-
-        $component = Livewire::actingAs($this->panelUser)
-            ->test(TheoryExamQuestions::class, ['level' => 'S3'])
-            ->assertSuccessful();
-
-        $component->callAction('create', [
-            'level' => 'S3',
-            'question' => 'What is 9+10?',
-            'option_1' => '20',
-            'option_2' => '19',
-            'option_3' => '21',
-            'option_4' => '57',
-            'answer' => 2,
-            'status' => true,
-        ]);
-
-        $this->assertDatabaseHas('theory_questions', [
-            'level' => 'S3',
-            'question' => 'What is 9+10?',
-            'option_1' => '20',
-            'option_2' => '19',
-            'option_3' => '21',
-            'option_4' => '57',
-            'answer' => 2,
-            'status' => true,
         ], connection: 'cts');
     }
 

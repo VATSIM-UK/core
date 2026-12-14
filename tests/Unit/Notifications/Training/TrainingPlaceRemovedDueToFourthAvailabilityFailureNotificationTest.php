@@ -60,28 +60,23 @@ class TrainingPlaceRemovedDueToFourthAvailabilityFailureNotificationTest extends
     }
 
     #[Test]
-    public function it_sends_via_mail_channel(): void
+    public function it_generates_mail_and_discord_messages(): void
     {
+        // it sends via mail channel
         $notification = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);
 
         $channels = $notification->via($this->account);
 
         $this->assertContains('mail', $channels);
-    }
 
-    #[Test]
-    public function it_generates_mail_message_with_correct_subject(): void
-    {
+        // it generates mail message with correct subject
         $notification = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);
 
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals('Attention: Your Training Place Has Been Removed - Repeated Availability Check Failures', $mailMessage->subject);
-    }
 
-    #[Test]
-    public function it_generates_mail_message_with_correct_view_data(): void
-    {
+        // it generates mail message with correct view data
         $notification = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);
 
         $mailMessage = $notification->toMail($this->account);
@@ -90,41 +85,29 @@ class TrainingPlaceRemovedDueToFourthAvailabilityFailureNotificationTest extends
         $this->assertArrayHasKey('recipient', $mailMessage->viewData);
         $this->assertArrayHasKey('training_place_position_name', $mailMessage->viewData);
         $this->assertArrayHasKey('removal_date', $mailMessage->viewData);
-    }
 
-    #[Test]
-    public function it_includes_position_name_in_view_data(): void
-    {
+        // it includes position name in view data
         $notification = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);
 
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals('EGLL Tower', $mailMessage->viewData['training_place_position_name']);
-    }
 
-    #[Test]
-    public function it_includes_removal_date_in_view_data(): void
-    {
+        // it includes removal date in view data
         $notification = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);
 
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals(now()->format('d M Y'), $mailMessage->viewData['removal_date']);
-    }
 
-    #[Test]
-    public function it_includes_correct_recipient_in_view_data(): void
-    {
+        // it includes correct recipient in view data
         $notification = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);
 
         $mailMessage = $notification->toMail($this->account);
 
         $this->assertEquals($this->account->id, $mailMessage->viewData['recipient']->id);
-    }
 
-    #[Test]
-    public function it_includes_discord_channel_in_via_if_channel_id_is_set(): void
-    {
+        // it includes discord channel in via if channel id is set
         $this->availabilityWarning->trainingPlace->trainingPosition->update([
             'training_team_discord_channel_id' => '123456789',
         ]);
@@ -133,11 +116,8 @@ class TrainingPlaceRemovedDueToFourthAvailabilityFailureNotificationTest extends
 
         $channels = $notification->via($this->account);
         $this->assertContains(DiscordNotificationChannel::class, $channels);
-    }
 
-    #[Test]
-    public function it_omits_discord_channel_in_via_if_channel_id_is_null_or_empty(): void
-    {
+        // it omits discord channel in via if channel id is null or empty
         $this->availabilityWarning->trainingPlace->trainingPosition->update([
             'training_team_discord_channel_id' => null,
         ]);
@@ -146,11 +126,8 @@ class TrainingPlaceRemovedDueToFourthAvailabilityFailureNotificationTest extends
 
         $channels = $notification->via($this->account);
         $this->assertNotContains(DiscordNotificationChannel::class, $channels);
-    }
 
-    #[Test]
-    public function it_generates_valid_discord_message_payload(): void
-    {
+        // it generates valid discord message payload
         $notification = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);
 
         $discordData = $notification->toDiscord($this->account);

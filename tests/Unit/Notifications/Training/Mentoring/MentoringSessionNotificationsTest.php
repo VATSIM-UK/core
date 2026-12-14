@@ -72,8 +72,9 @@ class MentoringSessionNotificationsTest extends TestCase
     }
 
     #[Test]
-    public function accepted_student_notification_uses_expected_subject_view_and_data(): void
+    public function mentoring_session_notifications_use_expected_subject_view_and_data(): void
     {
+        // accepted student notification uses expected subject view and data
         $notification = new MentoringSessionAcceptedStudentNotification($this->session);
         $mail = $notification->toMail($this->studentAccount);
 
@@ -94,11 +95,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('EGLL_APP', $html);
         $this->assertStringContainsString('Jamie Mentor', $html);
         $this->assertStringContainsString($this->session->formattedSessionDateTime(), $html);
-    }
 
-    #[Test]
-    public function accepted_mentor_notification_uses_expected_subject_view_and_data(): void
-    {
+        // accepted mentor notification uses expected subject view and data
         $notification = new MentoringSessionAcceptedMentorNotification($this->session);
         $mail = $notification->toMail($this->mentorAccount);
 
@@ -118,11 +116,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('Alex Student', $html);
         $this->assertStringContainsString('EGLL_APP', $html);
         $this->assertStringContainsString((string) $this->studentAccount->id, $html);
-    }
 
-    #[Test]
-    public function cancelled_student_notification_uses_expected_subject_view_and_data(): void
-    {
+        // cancelled student notification uses expected subject view and data
         $reason = 'Mentor is unavailable on this date due to prior commitments.';
 
         $notification = new MentoringSessionCancelledStudentNotification(
@@ -150,11 +145,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('EGLL_APP', $html);
         $this->assertStringContainsString($reason, $html);
         $this->assertStringContainsString('ongoing availability is up-to-date', $html);
-    }
 
-    #[Test]
-    public function cancelled_mentor_notification_uses_expected_subject_view_and_data(): void
-    {
+        // cancelled mentor notification uses expected subject view and data
         $reason = 'Student requested to postpone and I cannot accommodate a new time.';
 
         $notification = new MentoringSessionCancelledMentorNotification($this->session, $reason);
@@ -174,11 +166,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('Dear Jamie Mentor', $html);
         $this->assertStringContainsString('You have cancelled your mentoring session', $html);
         $this->assertStringContainsString('EGLL_APP', $html);
-    }
 
-    #[Test]
-    public function cancelled_training_place_removed_mentor_notification_uses_expected_subject_view_and_data(): void
-    {
+        // cancelled training place removed mentor notification uses expected subject view and data
         $notification = new MentoringSessionCancelledTrainingPlaceRemovedNotification($this->session);
         $mail = $notification->toMail($this->mentorAccount);
 
@@ -194,11 +183,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('Alex Student', $html);
         $this->assertStringContainsString('EGLL_APP', $html);
         $this->assertStringContainsString('We apologise for any inconvenience caused', $html);
-    }
 
-    #[Test]
-    public function rescheduled_student_notification_uses_expected_subject_view_and_data(): void
-    {
+        // rescheduled student notification uses expected subject view and data
         $previousDateTime = 'Monday 19th May 2026, 10:00 - 12:00';
 
         $notification = new MentoringSessionRescheduledStudentNotification($this->session, $previousDateTime);
@@ -220,11 +206,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('has <strong>rescheduled</strong> your mentoring session', $html);
         $this->assertStringContainsString('EGLL_APP', $html);
         $this->assertStringContainsString($this->session->formattedSessionDateTime(), $html);
-    }
 
-    #[Test]
-    public function rescheduled_mentor_notification_uses_expected_subject_view_and_data(): void
-    {
+        // rescheduled mentor notification uses expected subject view and data
         $previousDateTime = 'Monday 19th May 2026, 10:00 - 12:00';
 
         $notification = new MentoringSessionRescheduledMentorNotification($this->session, $previousDateTime);
@@ -243,11 +226,8 @@ class MentoringSessionNotificationsTest extends TestCase
 
         $this->assertStringContainsString('Dear Jamie Mentor', $html);
         $this->assertStringContainsString('Confirmation of your re-scheduled mentoring session', $html);
-    }
 
-    #[Test]
-    public function reallocated_student_notification_uses_expected_subject_view_and_data(): void
-    {
+        // reallocated student notification uses expected subject view and data
         $newMentorName = 'Sam Newmentor';
 
         $notification = new MentoringSessionReallocatedStudentNotification($this->session, $newMentorName);
@@ -271,11 +251,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('EGLL_APP', $html);
         $this->assertStringContainsString($this->session->formattedSessionDateTime(), $html);
         $this->assertStringContainsString($newMentorName, $html);
-    }
 
-    #[Test]
-    public function reallocated_old_mentor_notification_uses_expected_subject_view_and_data(): void
-    {
+        // reallocated old mentor notification uses expected subject view and data
         $reason = 'Mentor is unavailable due to prior commitments.';
         $newMentorName = 'Sam Newmentor';
 
@@ -298,11 +275,8 @@ class MentoringSessionNotificationsTest extends TestCase
         $this->assertStringContainsString('re-allocated your mentoring session to another mentor', $html);
         $this->assertStringContainsString('EGLL_APP', $html);
         $this->assertStringContainsString($reason, $html);
-    }
 
-    #[Test]
-    public function reallocated_new_mentor_notification_uses_expected_subject_view_and_data(): void
-    {
+        // reallocated new mentor notification uses expected subject view and data
         $reason = 'Original mentor had a scheduling conflict.';
 
         $notification = new MentoringSessionReallocatedNewMentorNotification($this->session, $reason);

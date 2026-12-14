@@ -8,12 +8,10 @@ use App\Filament\Admin\Resources\Positions\PositionResource;
 use App\Models\Atc\Position;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
-use Tests\Feature\Admin\BaseAdminResourceTestCase;
+use Tests\Feature\Admin\BaseAdminTestCase;
 
-class PositionResourceTest extends BaseAdminResourceTestCase
+class PositionResourceTest extends BaseAdminTestCase
 {
-    protected static ?string $resourceClass = PositionResource::class;
-
     #[Test]
     public function it_denies_access_without_permission(): void
     {

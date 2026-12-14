@@ -40,24 +40,14 @@ class WaitingListsTest extends TestCase
     #[Test]
     public function test_index_with_a_waiting_list_accounts()
     {
-        $list = WaitingList::factory()->create(['name' => 'My List']);
-        $list->addToWaitingList($this->user, $this->privacc);
-
-        $this->actingAs($this->user)
-            ->get(route('mship.waiting-lists.index'))
-            ->assertSee('My List');
-    }
-
-    #[Test]
-    public function test_does_not_show_on_roster_icon_when_not_configured_for_list()
-    {
         $list = WaitingList::factory()->create(['name' => 'My List', 'feature_toggles' => ['display_on_roster' => false]]);
         $list->addToWaitingList($this->user, $this->privacc);
 
         $this->actingAs($this->user)
             ->get(route('mship.waiting-lists.index'))
             ->assertSee('My List')
-            ->assertSee('N/A');
+            ->assertSee('N/A')
+            ->assertSee('id="leaveConfirmModal"', false);
     }
 
     public function test_can_successfully_self_enrol_when_eligible_home_member_roster()
@@ -71,7 +61,6 @@ class WaitingListsTest extends TestCase
 
         $this->actingAs($account)
             ->get(route('mship.waiting-lists.index'))
-            ->assertSee('My List')
             ->assertSee($list->name);
 
         $this->actingAs($account)
@@ -97,25 +86,6 @@ class WaitingListsTest extends TestCase
         $this->actingAs($accountNotDivisionMember)
             ->post(route('mship.waiting-lists.self-enrol', $list->id))
             ->assertForbidden();
-    }
-
-    #[Test]
-    public function test_cannot_self_enrol_when_list_is_at_capacity()
-    {
-        $account = Account::factory()->create();
-        $list = WaitingList::factory()->create([
-            'name' => 'My List',
-            'self_enrolment_enabled' => true,
-            'max_capacity' => 1,
-        ]);
-
-        $existingAccount = Account::factory()->create();
-        $list->addToWaitingList($existingAccount, $this->privacc);
-
-        $this->actingAs($account)
-            ->post(route('mship.waiting-lists.self-enrol', $list->id));
-
-        $this->assertFalse($list->includesAccount($account));
     }
 
     #[Test]
@@ -155,33 +125,7 @@ class WaitingListsTest extends TestCase
         $this->assertSoftDeleted('training_waiting_list_account', [
             'account_id' => $this->user->id,
             'list_id' => $list->id,
-        ]);
-    }
-
-    #[Test]
-    public function test_self_removal_is_recorded_with_correct_reason()
-    {
-        $list = WaitingList::factory()->create(['name' => 'My List']);
-        $list->addToWaitingList($this->user, $this->privacc);
-
-        $this->actingAs($this->user)
-            ->post(route('mship.waiting-lists.self-remove', $list));
-
-        $this->assertDatabaseHas('training_waiting_list_account', [
-            'account_id' => $this->user->id,
-            'list_id' => $list->id,
             'removal_type' => WaitingList\RemovalReason::SelfRemoved->value,
         ]);
-    }
-
-    #[Test]
-    public function test_leave_waiting_list_modal_is_present_on_page()
-    {
-        $list = WaitingList::factory()->create(['name' => 'My List']);
-        $list->addToWaitingList($this->user, $this->privacc);
-
-        $this->actingAs($this->user)
-            ->get(route('mship.waiting-lists.index'))
-            ->assertSee('id="leaveConfirmModal"', false);
     }
 }

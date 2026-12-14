@@ -10,25 +10,12 @@ use App\Models\Mship\Account;
 use App\Models\Training\TrainingPlace\TrainingPlace;
 use App\Models\Training\TrainingPosition\TrainingPosition;
 use App\Services\Training\MentorPermissionService;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class AtcTrainingStatisticsTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
-    #[Test]
-    public function it_loads_when_user_has_atc_statistics_view_permission(): void
-    {
-        $this->panelUser->givePermissionTo('training.statistics.view.atc');
-
-        Livewire::actingAs($this->panelUser)
-            ->test(AtcTrainingStatistics::class)
-            ->assertSuccessful();
-    }
-
     #[Test]
     public function it_is_forbidden_when_user_has_no_statistics_view_permission(): void
     {
@@ -38,22 +25,7 @@ class AtcTrainingStatisticsTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function it_displays_a_section_for_each_rating_training_atc_training_group(): void
-    {
-        $this->panelUser->givePermissionTo('training.statistics.view.atc');
-
-        $component = Livewire::actingAs($this->panelUser)
-            ->test(AtcTrainingStatistics::class);
-
-        foreach (MentorPermissionService::atcRatingTrainingCategories() as $category) {
-            $component->assertSee($category);
-        }
-
-        $component->assertDontSee('Heathrow GMC')->assertDontSee('Heathrow AIR')->assertDontSee('Heathrow APC');
-    }
-
-    #[Test]
-    public function it_displays_the_four_key_statistics_for_training_groups(): void
+    public function it_displays_a_section_per_rating_training_group_with_key_statistics(): void
     {
         $this->panelUser->givePermissionTo('training.statistics.view.atc');
 
@@ -61,12 +33,19 @@ class AtcTrainingStatisticsTest extends BaseTrainingPanelTestCase
         $trainingPosition = $this->createTrainingPosition($category, 'EGCC_GND');
 
         TrainingPlace::factory()->create([
-            'account_id' => Account::factory()->create()->id,
+            'account_id' => Account::factory()->createQuietly()->id,
             'training_position_id' => $trainingPosition->id,
         ]);
 
-        Livewire::actingAs($this->panelUser)
+        $component = Livewire::actingAs($this->panelUser)
             ->test(AtcTrainingStatistics::class)
+            ->assertSuccessful();
+
+        foreach (MentorPermissionService::atcRatingTrainingCategories() as $category) {
+            $component->assertSee($category);
+        }
+
+        $component->assertDontSee('Heathrow GMC')->assertDontSee('Heathrow AIR')->assertDontSee('Heathrow APC')
             ->assertSee('Active Training Places')
             ->assertSee('Avg. Sessions to Rating')
             ->assertSee('Avg. Training Duration')

@@ -24,16 +24,12 @@ class SendingFeedbackTest extends TestCase
     }
 
     #[Test]
-    public function test_it_redirects_member_if_there_is_no_sent_feedback()
+    public function test_it_only_allows_viewing_once_feedback_has_been_sent()
     {
         $this->actingAs($this->user)
             ->get(route('mship.feedback.view'))
             ->assertRedirect(route('mship.manage.dashboard'));
-    }
 
-    #[Test]
-    public function test_it_allows_viewing_if_there_is_sent_feedback()
-    {
         $this->feedback->markSent($this->privacc);
 
         $this->actingAs($this->user)

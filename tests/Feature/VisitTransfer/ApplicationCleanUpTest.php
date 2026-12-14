@@ -56,86 +56,66 @@ class ApplicationCleanUpTest extends TestCase
     }
 
     #[Test]
-    public function test_it_will_set50_hour_check_as_passed()
+    public function test_it_will_auto_reject_applications_when_the_50_hour_or_90_day_check_fails()
     {
-        $this->assertEquals(VTCheckStatus::Pending, $this->application->check_outcome_50_hours);
-        Artisan::call('visit-transfer:cleanup');
-        $this->assertEquals(VTCheckStatus::Passed, $this->application->fresh()->check_outcome_50_hours);
-    }
-
-    #[Test]
-    public function test_it_will_set90_day_check_as_passed()
-    {
-        $this->assertEquals(VTCheckStatus::Pending, $this->application->check_outcome_90_day);
-        Artisan::call('visit-transfer:cleanup');
-        $this->assertEquals(VTCheckStatus::Passed, $this->application->fresh()->check_outcome_90_day);
-    }
-
-    #[Test]
-    public function test_it_will_auto_reject_application_when_50_hour_check_fails()
-    {
-        $user = Account::factory()->create();
+        // Fails the 50 hour check: an S2 for 100 days without ATC hours.
+        $hoursUser = Account::factory()->create();
         $qualification = Qualification::code('S2')->first();
-        $user->addQualification($qualification)->save();
-        $user->qualifications()->updateExistingPivot($qualification->id, ['created_at' => new Carbon('100 days ago')]);
-        $user->save();
+        $hoursUser->addQualification($qualification)->save();
+        $hoursUser->qualifications()->updateExistingPivot($qualification->id, ['created_at' => new Carbon('100 days ago')]);
+        $hoursUser->save();
 
-        $facility = Facility::factory()->transfer('atc')->create();
-        $application = Application::factory()->transfer('atc')->create([
-            'account_id' => $user->id,
+        $hoursApplication = Application::factory()->transfer('atc')->create([
+            'account_id' => $hoursUser->id,
             'status' => Application::STATUS_SUBMITTED,
             'should_perform_checks' => 1,
-            'facility_id' => $facility->id,
+            'facility_id' => Facility::factory()->transfer('atc')->create()->id,
             'submitted_at' => now(),
         ]);
 
-        Artisan::call('visit-transfer:cleanup');
-
-        $application = $application->fresh();
-        $this->assertTrue($application->is_rejected);
-        $this->assertEquals(VTCheckStatus::Passed, $application->check_outcome_90_day);
-        $this->assertEquals(VTCheckStatus::Failed, $application->check_outcome_50_hours);
-        $this->assertStringContainsString('automatically rejected', $application->status_note);
-        $this->assertStringContainsString('automatically rejected', $user->fresh()->notes->first()->content);
-    }
-
-    #[Test]
-    public function test_it_will_auto_reject_application_when_90_day_check_fails()
-    {
-        $user = Account::factory()->create();
-        $qualification = Qualification::code('S2')->first();
-        $user->addQualification($qualification)->save();
+        // Fails the 90 day check: a new S2 with 60 hours of ATC.
+        $daysUser = Account::factory()->create();
+        $daysUser->addQualification($qualification)->save();
 
         $start = new Carbon('80 hours ago');
         $end = new Carbon('20 hours ago');
         factory(Atc::class)->states('offline')->create([
-            'account_id' => $user->id,
+            'account_id' => $daysUser->id,
             'qualification_id' => $qualification->id,
             'connected_at' => $start,
             'disconnected_at' => $end,
             'minutes_online' => $start->diffInMinutes($end),
         ]);
 
-        $facility = Facility::factory()->transfer('atc')->create();
-        $application = Application::factory()->transfer('atc')->create([
-            'account_id' => $user->id,
+        $daysApplication = Application::factory()->transfer('atc')->create([
+            'account_id' => $daysUser->id,
             'status' => Application::STATUS_SUBMITTED,
             'should_perform_checks' => 1,
-            'facility_id' => $facility->id,
+            'facility_id' => Facility::factory()->transfer('atc')->create()->id,
             'submitted_at' => now(),
         ]);
 
         Artisan::call('visit-transfer:cleanup');
 
-        $application = $application->fresh();
-        $this->assertTrue($application->is_rejected);
-        $this->assertEquals(VTCheckStatus::Failed, $application->check_outcome_90_day);
-        $this->assertEquals(VTCheckStatus::Passed, $application->check_outcome_50_hours);
+        $hoursApplication = $hoursApplication->fresh();
+        $this->assertTrue($hoursApplication->is_rejected);
+        $this->assertEquals(VTCheckStatus::Passed, $hoursApplication->check_outcome_90_day);
+        $this->assertEquals(VTCheckStatus::Failed, $hoursApplication->check_outcome_50_hours);
+        $this->assertStringContainsString('automatically rejected', $hoursApplication->status_note);
+        $this->assertStringContainsString('automatically rejected', $hoursUser->fresh()->notes->first()->content);
+
+        $daysApplication = $daysApplication->fresh();
+        $this->assertTrue($daysApplication->is_rejected);
+        $this->assertEquals(VTCheckStatus::Failed, $daysApplication->check_outcome_90_day);
+        $this->assertEquals(VTCheckStatus::Passed, $daysApplication->check_outcome_50_hours);
     }
 
     #[Test]
     public function test_it_will_not_reject_application_when_all_checks_pass()
     {
+        $this->assertEquals(VTCheckStatus::Pending, $this->application->check_outcome_50_hours);
+        $this->assertEquals(VTCheckStatus::Pending, $this->application->check_outcome_90_day);
+
         Artisan::call('visit-transfer:cleanup');
 
         $application = $this->application->fresh();

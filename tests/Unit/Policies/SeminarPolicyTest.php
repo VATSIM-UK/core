@@ -23,8 +23,9 @@ class SeminarPolicyTest extends TestCase
     }
 
     #[Test]
-    public function view_any_allows_when_user_has_atc_or_pilot_view_permission(): void
+    public function view_respects_permissions(): void
     {
+        // view any allows when user has atc or pilot view permission
         $atcOnly = $this->accountWith('training.seminars.view.atc');
         $pilotOnly = $this->accountWith('training.seminars.view.pilot');
         $wildcard = $this->accountWith('training.seminars.view.*');
@@ -34,11 +35,8 @@ class SeminarPolicyTest extends TestCase
         $this->assertTrue($this->policy->viewAny($pilotOnly));
         $this->assertTrue($this->policy->viewAny($wildcard));
         $this->assertFalse($this->policy->viewAny($neither));
-    }
 
-    #[Test]
-    public function view_respects_department_permissions(): void
-    {
+        // view respects department permissions
         $atcOnly = $this->accountWith('training.seminars.view.atc');
         $pilotOnly = $this->accountWith('training.seminars.view.pilot');
 
@@ -51,31 +49,22 @@ class SeminarPolicyTest extends TestCase
         $this->assertTrue($this->policy->view($pilotOnly, $this->seminar('P3 Training')));
         $this->assertTrue($this->policy->view($pilotOnly, $this->seminar('P4 Training')));
         $this->assertFalse($this->policy->view($pilotOnly, $this->seminar('OBS to S1 Training')));
-    }
 
-    #[Test]
-    public function view_allows_wildcard_for_every_training_group(): void
-    {
+        // view allows wildcard for every training group
         $wildcard = $this->accountWith('training.seminars.view.*');
 
         foreach (Seminar::ALLOWED_TRAINING_GROUPS as $trainingGroup) {
             $this->assertTrue($this->policy->view($wildcard, $this->seminar($trainingGroup)));
         }
-    }
 
-    #[Test]
-    public function view_denies_without_a_permission(): void
-    {
+        // view denies without a permission
         $account = Account::factory()->create();
 
         $this->assertFalse($this->policy->viewAny($account));
         $this->assertFalse($this->policy->view($account, $this->seminar('OBS to S1 Training')));
         $this->assertSame([], $this->policy->allowedTrainingGroups($account, 'view'));
-    }
 
-    #[Test]
-    public function view_does_not_follow_manage_permissions(): void
-    {
+        // view does not follow manage permissions
         $manager = $this->accountWith('training.seminars.manage.atc');
 
         $this->assertFalse($this->policy->view($manager, $this->seminar('OBS to S1 Training')));
@@ -83,8 +72,9 @@ class SeminarPolicyTest extends TestCase
     }
 
     #[Test]
-    public function update_and_delete_respect_department_permissions(): void
+    public function create_update_and_delete_respect_manage_permissions(): void
     {
+        // update and delete respect department permissions
         $atcManager = $this->accountWith('training.seminars.manage.atc');
         $pilotManager = $this->accountWith('training.seminars.manage.pilot');
 
@@ -97,22 +87,16 @@ class SeminarPolicyTest extends TestCase
         $this->assertTrue($this->policy->delete($pilotManager, $this->seminar('P3 Training')));
         $this->assertFalse($this->policy->update($pilotManager, $this->seminar('OBS to S1 Training')));
         $this->assertFalse($this->policy->delete($pilotManager, $this->seminar('OBS to S1 Training')));
-    }
 
-    #[Test]
-    public function update_and_delete_allow_wildcard_manage_permission(): void
-    {
+        // update and delete allow wildcard manage permission
         $wildcard = $this->accountWith('training.seminars.manage.*');
 
         foreach (Seminar::ALLOWED_TRAINING_GROUPS as $trainingGroup) {
             $this->assertTrue($this->policy->update($wildcard, $this->seminar($trainingGroup)));
             $this->assertTrue($this->policy->delete($wildcard, $this->seminar($trainingGroup)));
         }
-    }
 
-    #[Test]
-    public function create_allows_any_manage_permission(): void
-    {
+        // create allows any manage permission
         $this->assertTrue($this->policy->create($this->accountWith('training.seminars.manage.atc')));
         $this->assertTrue($this->policy->create($this->accountWith('training.seminars.manage.pilot')));
         $this->assertTrue($this->policy->create($this->accountWith('training.seminars.manage.*')));

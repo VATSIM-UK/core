@@ -36,7 +36,7 @@ class TrainingPlaceOfferTest extends TestCase
     }
 
     #[Test]
-    public function it_returns_expired_pending_offers()
+    public function it_returns_only_expired_pending_offers()
     {
         $expiredOffer = $this->createOffer([
             'status' => TrainingPlaceOfferStatus::Pending,
@@ -48,15 +48,6 @@ class TrainingPlaceOfferTest extends TestCase
             'expires_at' => now()->addHour(),
         ]);
 
-        $results = TrainingPlaceOffer::getExpiredOffers(now());
-
-        $this->assertTrue($results->contains($expiredOffer));
-        $this->assertFalse($results->contains($nonExpiredOffer));
-    }
-
-    #[Test]
-    public function it_does_not_return_already_expired_status_offers_in_expired_query()
-    {
         $alreadyExpired = $this->createOffer([
             'status' => TrainingPlaceOfferStatus::Expired,
             'expires_at' => now()->subHour(),
@@ -64,6 +55,8 @@ class TrainingPlaceOfferTest extends TestCase
 
         $results = TrainingPlaceOffer::getExpiredOffers(now());
 
+        $this->assertTrue($results->contains($expiredOffer));
+        $this->assertFalse($results->contains($nonExpiredOffer));
         $this->assertFalse($results->contains($alreadyExpired));
     }
 }

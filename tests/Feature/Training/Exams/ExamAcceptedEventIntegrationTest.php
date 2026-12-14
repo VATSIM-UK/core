@@ -15,7 +15,6 @@ use App\Notifications\Training\Exams\ExamAcceptedExaminerNotification;
 use App\Notifications\Training\Exams\ExamAcceptedStudentNotification;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -25,76 +24,8 @@ class ExamAcceptedEventIntegrationTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_triggers_all_listeners_when_exam_accepted_event_is_fired(): void
+    public function it_triggers_all_listeners_for_an_exam_with_primary_and_secondary_examiners(): void
     {
-        Notification::fake();
-
-        $studentAccount = Account::factory()->create(['email' => 'student@test.com']);
-        $examinerAccount = Account::factory()->create(['email' => 'examiner@test.com']);
-        $position = Position::factory()->create(['callsign' => 'EGKK_TWR']);
-
-        $student = Member::factory()->forAccount($studentAccount)->create();
-        $examiner = Member::factory()->forAccount($examinerAccount)->create();
-
-        $examDate = Carbon::tomorrow();
-        $examBooking = ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'exam' => 'TWR',
-            'position_1' => 'EGKK_TWR',
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'taken_date' => $examDate->format('Y-m-d'),
-            'taken_from' => '14:00:00',
-            'taken_to' => '15:30:00',
-            'student_rating' => 2,
-        ]);
-
-        $practicalExaminers = PracticalExaminers::create([
-            'examid' => $examBooking->id,
-            'senior' => $examiner->id,
-            'other' => null,
-            'trainee' => null,
-        ]);
-
-        $examBooking->load(['student', 'examiners.primaryExaminer']);
-
-        $bookingCountBefore = Booking::where('type', Booking::TYPE_EXAM)
-            ->where('member_id', $studentAccount->id)
-            ->count();
-
-        $this->assertEquals(0, $bookingCountBefore);
-
-        event(new ExamAccepted($examBooking));
-
-        Notification::assertSentTo(
-            $studentAccount,
-            ExamAcceptedStudentNotification::class
-        );
-
-        Notification::assertSentTo(
-            $examinerAccount,
-            ExamAcceptedExaminerNotification::class
-        );
-
-        $this->assertDatabaseHas('bookings', [
-            'position_id' => $position->id,
-            'member_id' => $studentAccount->id,
-            'type' => Booking::TYPE_EXAM,
-            'bookable_id' => $examBooking->id,
-        ]);
-
-        $bookingCountAfter = Booking::where('type', Booking::TYPE_EXAM)
-            ->where('member_id', $studentAccount->id)
-            ->count();
-
-        $this->assertEquals(1, $bookingCountAfter);
-    }
-
-    #[Test]
-    public function it_handles_exam_with_secondary_examiner(): void
-    {
-        Notification::fake();
-
         $studentAccount = Account::factory()->create(['email' => 'student@test.com']);
         $primaryExaminerAccount = Account::factory()->create(['email' => 'primary@test.com']);
         $secondaryExaminerAccount = Account::factory()->create(['email' => 'secondary@test.com']);
@@ -125,6 +56,8 @@ class ExamAcceptedEventIntegrationTest extends TestCase
 
         $examBooking->load(['student', 'examiners.primaryExaminer', 'examiners.secondaryExaminer']);
 
+        $this->assertSame(0, Booking::where('type', Booking::TYPE_EXAM)->where('member_id', $studentAccount->id)->count());
+
         event(new ExamAccepted($examBooking));
 
         Notification::assertSentTo($studentAccount, ExamAcceptedStudentNotification::class);
@@ -137,33 +70,7 @@ class ExamAcceptedEventIntegrationTest extends TestCase
             'type' => Booking::TYPE_EXAM,
             'bookable_id' => $examBooking->id,
         ]);
-    }
 
-    #[Test]
-    public function it_can_be_tested_with_event_fake(): void
-    {
-        Event::fake([ExamAccepted::class]);
-
-        $studentAccount = Account::factory()->create();
-        $student = Member::factory()->forAccount($studentAccount)->create();
-
-        $examBooking = ExamBooking::factory()->create([
-            'student_id' => $student->id,
-            'exam' => 'TWR',
-            'position_1' => 'EGKK_TWR',
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-        ]);
-
-        event(new ExamAccepted($examBooking));
-
-        Event::assertDispatched(ExamAccepted::class, function ($event) use ($examBooking) {
-            return $event->examBooking->id === $examBooking->id;
-        });
-
-        $this->assertDatabaseMissing('bookings', [
-            'type' => Booking::TYPE_EXAM,
-            'member_id' => $studentAccount->id,
-        ]);
+        $this->assertSame(1, Booking::where('type', Booking::TYPE_EXAM)->where('member_id', $studentAccount->id)->count());
     }
 }

@@ -17,8 +17,6 @@ class DelegatesRelationManagerTest extends BaseAdminTestCase
 
     private DelegateRoleManagementService $service;
 
-    private Account $delegateAccount;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -30,10 +28,9 @@ class DelegatesRelationManagerTest extends BaseAdminTestCase
 
         $this->service = new DelegateRoleManagementService;
         $this->role = Role::create(['name' => 'Test Role', 'guard_name' => 'web']);
-        $this->delegateAccount = Account::factory()->createQuietly();
     }
 
-    public function test_hides_the_table_from_a_pure_delegate(): void
+    public function test_shows_the_table_to_a_role_viewer_but_not_a_pure_delegate(): void
     {
         $this->service->createDelegatePermission($this->role);
         $this->user->givePermissionTo($this->service->delegatePermissionName($this->role));
@@ -41,116 +38,76 @@ class DelegatesRelationManagerTest extends BaseAdminTestCase
         $this->actingAs($this->user);
 
         $this->assertFalse(DelegatesRelationManager::canViewForRecord($this->role, ViewRole::class));
-    }
 
-    public function test_shows_the_table_to_a_role_viewer(): void
-    {
         $this->user->givePermissionTo('role.view.*');
-
-        $this->actingAs($this->user);
+        $this->actingAs($this->user->fresh());
 
         $this->assertTrue(DelegatesRelationManager::canViewForRecord($this->role, ViewRole::class));
     }
 
-    public function test_shows_empty_state_when_no_delegate_permission_exists()
+    public function test_create_delegate_permission_action_requires_permission_and_no_existing_delegate_permission()
     {
         $this->user->givePermissionTo('role.view.*');
-        $this->user->givePermissionTo('role.manage-delegates.*');
 
         Livewire::actingAs($this->user)
             ->test(DelegatesRelationManager::class, [
                 'ownerRecord' => $this->role,
                 'pageClass' => EditRole::class,
             ])
-            ->assertSee('No Delegates')
-            ->assertSee('Create a delegate permission first to enable delegation.');
-    }
-
-    public function test_cant_create_delegate_permission_without_permission()
-    {
-        $this->user->givePermissionTo('role.view.*');
-
-        $this->actingAs($this->user);
-
-        Livewire::test(DelegatesRelationManager::class, [
-            'ownerRecord' => $this->role,
-            'pageClass' => EditRole::class,
-        ])
             ->assertDontSee('Create Delegate Permission');
-    }
 
-    public function test_can_create_delegate_permission_with_permission()
-    {
-        $this->user->givePermissionTo('role.view.*');
         $this->user->givePermissionTo('role.manage-delegates.*');
 
-        $expectedPermissionName = $this->service->delegatePermissionName($this->role);
-
-        $this->actingAs($this->user);
-
-        Livewire::test(DelegatesRelationManager::class, [
-            'ownerRecord' => $this->role,
-            'pageClass' => EditRole::class,
-        ])
+        Livewire::actingAs($this->user->fresh())
+            ->test(DelegatesRelationManager::class, [
+                'ownerRecord' => $this->role,
+                'pageClass' => EditRole::class,
+            ])
+            ->assertSee('No Delegates')
+            ->assertSee('Create a delegate permission first to enable delegation.')
             ->assertSee('Create Delegate Permission');
 
         $this->service->createDelegatePermission($this->role);
 
-        $this->assertDatabaseHas('mship_permission', ['name' => $expectedPermissionName, 'guard_name' => 'web']);
-    }
+        $this->assertDatabaseHas('mship_permission', ['name' => $this->service->delegatePermissionName($this->role), 'guard_name' => 'web']);
 
-    public function test_create_permission_action_hidden_when_permission_already_exists()
-    {
-        $this->user->givePermissionTo('role.view.*');
-        $this->user->givePermissionTo('role.manage-delegates.*');
-
-        $this->service->createDelegatePermission($this->role);
-
-        $this->actingAs($this->user);
-
-        Livewire::test(DelegatesRelationManager::class, [
-            'ownerRecord' => $this->role,
-            'pageClass' => EditRole::class,
-        ])
+        Livewire::actingAs($this->user->fresh())
+            ->test(DelegatesRelationManager::class, [
+                'ownerRecord' => $this->role,
+                'pageClass' => EditRole::class,
+            ])
             ->assertDontSee('Create Delegate Permission');
     }
 
-    public function test_cant_add_delegate_without_permission()
+    public function test_add_delegate_action_requires_permission()
     {
         $this->user->givePermissionTo('role.view.*');
-        $this->service->createDelegatePermission($this->role);
-
-        $this->actingAs($this->user);
-
-        Livewire::test(DelegatesRelationManager::class, [
-            'ownerRecord' => $this->role,
-            'pageClass' => EditRole::class,
-        ])
-            ->assertTableActionHidden('add_delegate');
-    }
-
-    public function test_can_add_delegate_with_permission()
-    {
-        $this->user->givePermissionTo('role.view.*');
-        $this->user->givePermissionTo('role.manage-delegates.*');
-
         $this->service->createDelegatePermission($this->role);
         $expectedPermissionName = $this->service->delegatePermissionName($this->role);
 
-        $this->actingAs($this->user);
+        Livewire::actingAs($this->user)
+            ->test(DelegatesRelationManager::class, [
+                'ownerRecord' => $this->role,
+                'pageClass' => EditRole::class,
+            ])
+            ->assertTableActionHidden('add_delegate');
 
-        Livewire::test(DelegatesRelationManager::class, [
-            'ownerRecord' => $this->role,
-            'pageClass' => EditRole::class,
-        ])
+        $this->user->givePermissionTo('role.manage-delegates.*');
+
+        Livewire::actingAs($this->user->fresh())
+            ->test(DelegatesRelationManager::class, [
+                'ownerRecord' => $this->role,
+                'pageClass' => EditRole::class,
+            ])
             ->assertTableActionVisible('add_delegate');
 
-        $this->delegateAccount->givePermissionTo($expectedPermissionName);
+        $delegateAccount = Account::factory()->createQuietly();
+        $delegateAccount->givePermissionTo($expectedPermissionName);
 
-        $this->assertTrue($this->delegateAccount->fresh()->hasPermissionTo($expectedPermissionName));
+        $this->assertTrue($delegateAccount->fresh()->hasPermissionTo($expectedPermissionName));
     }
 
-    public function test_cannot_add_ineligible_delegate()
+    public function test_cannot_add_ineligible_or_missing_delegate()
     {
         $this->user->givePermissionTo('role.view.*');
         $this->user->givePermissionTo('role.manage-delegates.*');
@@ -168,24 +125,14 @@ class DelegatesRelationManagerTest extends BaseAdminTestCase
             ->callTableAction('add_delegate', data: ['users_id' => $member->id])
             ->assertHasFormErrors(['users_id']);
 
-        $this->assertFalse($member->fresh()->hasPermissionTo($this->service->delegatePermissionName($this->role)));
-    }
-
-    public function test_cannot_add_missing_delegate()
-    {
-        $this->user->givePermissionTo('role.view.*');
-        $this->user->givePermissionTo('role.manage-delegates.*');
-
-        $this->service->createDelegatePermission($this->role);
-
-        $this->actingAs($this->user);
-
         Livewire::test(DelegatesRelationManager::class, [
             'ownerRecord' => $this->role,
             'pageClass' => EditRole::class,
         ])
             ->callTableAction('add_delegate', data: ['users_id' => 999999])
             ->assertHasFormErrors(['users_id']);
+
+        $this->assertFalse($member->fresh()->hasPermissionTo($this->service->delegatePermissionName($this->role)));
     }
 
     public function test_table_shows_delegated_users()

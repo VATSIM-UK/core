@@ -328,62 +328,32 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function accept_session_returns_false_when_student_has_no_pending_session(): void
+    public function accept_session_returns_false_without_a_valid_pending_session_for_the_student(): void
     {
         $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->create();
 
-        $this->assertFalse($this->service->acceptSession(
-            999999,
-            $availability->id,
-            $this->mentorAccount,
-            '10:00',
-            '12:00',
-        ));
-    }
+        // No pending session.
+        $this->assertFalse($this->service->acceptSession(999999, $availability->id, $this->mentorAccount, '10:00', '12:00'));
 
-    #[Test]
-    public function accept_session_returns_false_when_pending_session_is_filed(): void
-    {
-        $session = Session::factory()->create([
+        // Filed pending session.
+        $filedSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => null,
             'filed' => now(),
         ]);
 
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->create();
+        $this->assertFalse($this->service->acceptSession($filedSession->id, $availability->id, $this->mentorAccount, '10:00', '12:00'));
 
-        $this->assertFalse($this->service->acceptSession(
-            $session->id,
-            $availability->id,
-            $this->mentorAccount,
-            '10:00',
-            '12:00',
-        ));
-    }
-
-    #[Test]
-    public function accept_session_returns_false_when_pending_session_is_cancelled(): void
-    {
-        $session = Session::factory()->create([
+        // Cancelled pending session.
+        $cancelledSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => null,
             'cancelled_datetime' => now(),
         ]);
 
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->create();
+        $this->assertFalse($this->service->acceptSession($cancelledSession->id, $availability->id, $this->mentorAccount, '10:00', '12:00'));
 
-        $this->assertFalse($this->service->acceptSession(
-            $session->id,
-            $availability->id,
-            $this->mentorAccount,
-            '10:00',
-            '12:00',
-        ));
-    }
-
-    #[Test]
-    public function accept_session_returns_false_when_session_id_does_not_belong_to_the_availabilitys_student(): void
-    {
+        // Session belonging to a different student than the availability.
         $otherStudentAccount = Account::factory()->create();
         $otherStudentMember = Member::factory()->forAccount($otherStudentAccount)->create();
 
@@ -392,24 +362,14 @@ class MentoringSessionsServiceTest extends TestCase
             'mentor_id' => null,
         ]);
 
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->create();
-
-        $this->assertFalse($this->service->acceptSession(
-            $mismatchedSession->id,
-            $availability->id,
-            $this->mentorAccount,
-            '10:00',
-            '12:00',
-        ));
+        $this->assertFalse($this->service->acceptSession($mismatchedSession->id, $availability->id, $this->mentorAccount, '10:00', '12:00'));
 
         $this->assertNull($mismatchedSession->fresh()->mentor_id);
     }
 
     #[Test]
-    public function accept_session_assigns_mentor_and_scheduling_fields(): void
+    public function accept_session_assigns_mentor_scheduling_fields_bookings_and_notifications(): void
     {
-        Notification::fake();
-
         $position = Position::factory()->create(['callsign' => 'EGLL_APP']);
 
         $pendingSession = Session::factory()->create([
@@ -438,39 +398,6 @@ class MentoringSessionsServiceTest extends TestCase
         $this->assertSame('12:00:00', Carbon::parse($pendingSession->taken_to)->format('H:i:s'));
         $this->assertNotNull($pendingSession->taken_time);
 
-        $this->assertDatabaseHas('bookings', [
-            'position_id' => $position->id,
-            'member_id' => $this->studentAccount->id,
-            'type' => Booking::TYPE_MENTORING,
-            'bookable_type' => Session::class,
-            'bookable_id' => $pendingSession->id,
-        ]);
-    }
-
-    #[Test]
-    public function accept_session_mirrors_the_booking_into_cts_bookings(): void
-    {
-        Notification::fake();
-
-        $position = Position::factory()->create(['callsign' => 'EGLL_APP']);
-
-        $pendingSession = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => null,
-            'taken' => 0,
-        ]);
-
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->timeRange('10:00:00', '12:00:00')->create();
-
-        $this->assertTrue($this->service->acceptSession(
-            $pendingSession->id,
-            $availability->id,
-            $this->mentorAccount,
-            '10:00',
-            '12:00',
-        ));
-
         $cts = CtsBooking::where('type', 'ME')
             ->where('member_id', $this->studentMember->id)
             ->where('position', 'EGLL_APP')
@@ -490,12 +417,16 @@ class MentoringSessionsServiceTest extends TestCase
         // The core booking must be FK-linked to the CTS row via cts_booking_id and
         // reference the student by CID.
         $this->assertDatabaseHas('bookings', [
+            'position_id' => $position->id,
             'member_id' => $this->studentAccount->id,
             'type' => Booking::TYPE_MENTORING,
             'bookable_type' => Session::class,
             'bookable_id' => $pendingSession->id,
             'cts_booking_id' => $cts->id,
         ]);
+
+        Notification::assertSentTo($this->studentAccount, MentoringSessionAcceptedStudentNotification::class);
+        Notification::assertSentTo($this->mentorAccount, MentoringSessionAcceptedMentorNotification::class);
     }
 
     #[Test]
@@ -554,10 +485,8 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function cancel_session_deletes_core_and_cts_bookings(): void
+    public function cancel_session_by_mentor_cancels_deletes_bookings_records_reason_and_notifies(): void
     {
-        Notification::fake();
-
         $pendingSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'position' => 'EGLL_APP',
@@ -580,11 +509,21 @@ class MentoringSessionsServiceTest extends TestCase
             ->where('position', 'EGLL_APP')
             ->firstOrFail();
 
+        $pendingBefore = Session::query()
+            ->where('student_id', $this->studentMember->id)
+            ->whereNull('mentor_id')
+            ->whereNull('cancelled_datetime')
+            ->count();
+
+        $reason = 'Mentor is unavailable due to a prior commitment.';
+
         $this->assertTrue($this->service->cancelSession(
             $pendingSession->id,
-            'No longer available.',
+            $reason,
             $this->mentorAccount,
         ));
+
+        $this->assertNotNull($pendingSession->fresh()->cancelled_datetime);
 
         $this->assertDatabaseMissing('bookings', [
             'type' => Booking::TYPE_MENTORING,
@@ -593,13 +532,28 @@ class MentoringSessionsServiceTest extends TestCase
         ]);
 
         $this->assertDatabaseMissing('bookings', ['id' => $cts->id], 'cts');
+
+        $this->assertDatabaseHas('cancel_reason', [
+            'sesh_id' => $pendingSession->id,
+            'sesh_type' => 'ME',
+            'reason' => $reason,
+            'reason_by' => $this->mentorMember->id,
+        ], 'cts');
+
+        // Cancelling does not create a new pending session request for the student.
+        $this->assertSame($pendingBefore, Session::query()
+            ->where('student_id', $this->studentMember->id)
+            ->whereNull('mentor_id')
+            ->whereNull('cancelled_datetime')
+            ->count());
+
+        Notification::assertSentTo($this->studentAccount, MentoringSessionCancelledStudentNotification::class);
+        Notification::assertSentTo($this->mentorAccount, MentoringSessionCancelledMentorNotification::class);
     }
 
     #[Test]
-    public function cancel_session_by_student_deletes_core_and_cts_bookings(): void
+    public function cancel_session_by_student_cancels_deletes_bookings_records_reason_and_notifies(): void
     {
-        Notification::fake();
-
         $pendingSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'position' => 'EGLL_APP',
@@ -622,12 +576,22 @@ class MentoringSessionsServiceTest extends TestCase
             ->where('position', 'EGLL_APP')
             ->firstOrFail();
 
+        $pendingBefore = Session::query()
+            ->where('student_id', $this->studentMember->id)
+            ->whereNull('mentor_id')
+            ->whereNull('cancelled_datetime')
+            ->count();
+
+        $reason = 'Student has a prior commitment.';
+
         $this->assertTrue($this->service->cancelSession(
             $pendingSession->id,
-            'No longer available.',
+            $reason,
             $this->studentAccount,
         ));
 
+        $this->assertNotNull($pendingSession->fresh()->cancelled_datetime);
+
         $this->assertDatabaseMissing('bookings', [
             'type' => Booking::TYPE_MENTORING,
             'bookable_type' => Session::class,
@@ -635,44 +599,29 @@ class MentoringSessionsServiceTest extends TestCase
         ]);
 
         $this->assertDatabaseMissing('bookings', ['id' => $cts->id], 'cts');
+
+        $this->assertDatabaseHas('cancel_reason', [
+            'sesh_id' => $pendingSession->id,
+            'sesh_type' => 'ME',
+            'reason' => $reason,
+            'reason_by' => $this->studentMember->id,
+        ], 'cts');
+
+        // Cancelling does not create a new pending session request for the student.
+        $this->assertSame($pendingBefore, Session::query()
+            ->where('student_id', $this->studentMember->id)
+            ->whereNull('mentor_id')
+            ->whereNull('cancelled_datetime')
+            ->count());
+
+        Notification::assertSentTo($this->mentorAccount, MentoringSessionCancelledByStudentNotification::class);
+        Notification::assertSentTo($this->studentAccount, MentoringSessionCancelledStudentConfirmationNotification::class);
+        Notification::assertNotSentTo($this->studentAccount, MentoringSessionCancelledStudentNotification::class);
+        Notification::assertNotSentTo($this->mentorAccount, MentoringSessionCancelledMentorNotification::class);
     }
 
     #[Test]
-    public function accept_session_only_assigns_the_specified_session_when_multiple_pending_sessions_exist(): void
-    {
-        Notification::fake();
-
-        $firstPending = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => null,
-        ]);
-
-        $secondPending = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGKK_APP',
-            'mentor_id' => null,
-        ]);
-
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->timeRange('09:00:00', '13:00:00')->create();
-
-        $this->assertTrue($this->service->acceptSession(
-            $secondPending->id,
-            $availability->id,
-            $this->mentorAccount,
-            '10:00',
-            '12:00',
-        ));
-
-        $firstPending->refresh();
-        $secondPending->refresh();
-
-        $this->assertNull($firstPending->mentor_id);
-        $this->assertSame($this->mentorMember->id, $secondPending->mentor_id);
-    }
-
-    #[Test]
-    public function accept_session_leaves_unspecified_pending_session_bookable_by_a_second_call(): void
+    public function accept_session_only_assigns_the_specified_session_and_leaves_others_bookable(): void
     {
         Notification::fake();
 
@@ -697,6 +646,10 @@ class MentoringSessionsServiceTest extends TestCase
             '10:00',
             '11:00',
         ));
+
+        // Only the specified session is assigned.
+        $this->assertNull($firstPending->fresh()->mentor_id);
+        $this->assertSame($this->mentorMember->id, $secondPending->fresh()->mentor_id);
 
         $this->assertTrue($this->service->acceptSession(
             $firstPending->id,
@@ -736,7 +689,7 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function accept_session_throws_exception_when_requested_times_fall_outside_availability_window(): void
+    public function accept_session_throws_exception_for_invalid_requested_times(): void
     {
         $pendingSession = Session::factory()->create([
             'student_id' => $this->studentMember->id,
@@ -744,79 +697,35 @@ class MentoringSessionsServiceTest extends TestCase
             'mentor_id' => null,
         ]);
 
+        // Requested times fall outside the availability window.
         $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->timeRange('10:00:00', '12:00:00')->create();
 
-        $this->expectException(InvalidArgumentException::class);
-
-        $this->service->acceptSession(
-            $pendingSession->id,
-            $availability->id,
-            $this->mentorAccount,
-            '09:00',
-            '13:00',
+        $this->assertThrows(
+            fn () => $this->service->acceptSession($pendingSession->id, $availability->id, $this->mentorAccount, '09:00', '13:00'),
+            InvalidArgumentException::class,
         );
-    }
 
-    #[Test]
-    public function accept_session_throws_exception_when_end_time_is_not_after_start_time(): void
-    {
-        $pendingSession = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => null,
-        ]);
+        // End time is not after the start time.
+        $wideAvailability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow()->addDay())->timeRange('09:00:00', '13:00:00')->create();
 
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->timeRange('09:00:00', '13:00:00')->create();
-
-        $this->expectException(InvalidArgumentException::class);
-
-        $this->service->acceptSession(
-            $pendingSession->id,
-            $availability->id,
-            $this->mentorAccount,
-            '12:00',
-            '10:00',
+        $this->assertThrows(
+            fn () => $this->service->acceptSession($pendingSession->id, $wideAvailability->id, $this->mentorAccount, '12:00', '10:00'),
+            InvalidArgumentException::class,
         );
+
+        $this->assertNull($pendingSession->fresh()->mentor_id);
     }
 
     #[Test]
-    public function accept_session_sends_notifications_to_student_and_mentor(): void
-    {
-        Notification::fake();
-
-        $pendingSession = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => null,
-        ]);
-
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->timeRange('09:00:00', '13:00:00')->create();
-
-        $this->assertTrue($this->service->acceptSession(
-            $pendingSession->id,
-            $availability->id,
-            $this->mentorAccount,
-            '10:00',
-            '12:00',
-        ));
-
-        Notification::assertSentTo($this->studentAccount, MentoringSessionAcceptedStudentNotification::class);
-        Notification::assertSentTo($this->mentorAccount, MentoringSessionAcceptedMentorNotification::class);
-    }
-
-    #[Test]
-    public function reschedule_session_throws_exception_when_session_does_not_exist(): void
+    public function reschedule_session_throws_exception_when_session_or_availability_does_not_exist(): void
     {
         $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow())->create();
 
-        $this->expectException(ModelNotFoundException::class);
+        $this->assertThrows(
+            fn () => $this->service->rescheduleSession(999999, $availability->id, '14:00', '16:00', $this->mentorAccount),
+            ModelNotFoundException::class,
+        );
 
-        $this->service->rescheduleSession(999999, $availability->id, '14:00', '16:00', $this->mentorAccount);
-    }
-
-    #[Test]
-    public function reschedule_session_throws_exception_when_availability_does_not_exist(): void
-    {
         $session = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'mentor_id' => $this->mentorMember->id,
@@ -826,9 +735,10 @@ class MentoringSessionsServiceTest extends TestCase
             'taken_to' => '12:00:00',
         ]);
 
-        $this->expectException(ModelNotFoundException::class);
-
-        $this->service->rescheduleSession($session->id, 999999, '14:00', '16:00', $this->mentorAccount);
+        $this->assertThrows(
+            fn () => $this->service->rescheduleSession($session->id, 999999, '14:00', '16:00', $this->mentorAccount),
+            ModelNotFoundException::class,
+        );
     }
 
     #[Test]
@@ -886,31 +796,6 @@ class MentoringSessionsServiceTest extends TestCase
         $this->assertEquals(Carbon::tomorrow()->format('Y-m-d'), $booking->starts_at->format('Y-m-d'));
         $this->assertEquals('14:00', $booking->starts_at->format('H:i'));
         $this->assertEquals('16:00', $booking->ends_at->format('H:i'));
-    }
-
-    #[Test]
-    public function reschedule_session_sends_notifications_to_student_and_mentor(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        $availability = Availability::factory()->forAccount($this->studentAccount->id)->onDate(Carbon::tomorrow()->addDay())->timeRange('12:00', '20:00')->create();
-
-        $this->assertTrue($this->service->rescheduleSession(
-            $session->id,
-            $availability->id,
-            '14:00',
-            '16:00',
-            $this->mentorAccount
-        ));
 
         Notification::assertSentTo($this->studentAccount, MentoringSessionRescheduledStudentNotification::class);
         Notification::assertSentTo($this->mentorAccount, MentoringSessionRescheduledMentorNotification::class);
@@ -929,304 +814,8 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function cancel_session_marks_session_as_cancelled(): void
+    public function reallocate_session_updates_mentor_and_notifies_all_parties(): void
     {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'cancelled_datetime' => null,
-        ]);
-
-        $reason = 'Unable to conduct session on this date.';
-
-        $this->assertTrue($this->service->cancelSession($session->id, $reason, $this->mentorAccount));
-
-        $this->assertNotNull($session->fresh()->cancelled_datetime);
-
-        $this->assertDatabaseMissing('bookings', [
-            'bookable_type' => Session::class,
-            'bookable_id' => $session->id,
-        ]);
-    }
-
-    #[Test]
-    public function cancel_session_inserts_mentoring_cancel_reason_record(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-        ]);
-
-        $reason = 'Mentor is unavailable due to a prior commitment.';
-
-        $this->service->cancelSession($session->id, $reason, $this->mentorAccount);
-
-        $this->assertDatabaseHas('cancel_reason', [
-            'sesh_id' => $session->id,
-            'sesh_type' => 'ME',
-            'reason' => $reason,
-            'reason_by' => $this->mentorMember->id,
-        ], 'cts');
-    }
-
-    #[Test]
-    public function cancel_session_does_not_create_a_new_pending_session_request_for_student(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'rts_id' => 42,
-            'position' => 'EGLL_APP',
-            'progress_sheet_id' => 7,
-            'student_id' => $this->studentMember->id,
-            'student_rating' => 3,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-        ]);
-
-        $pendingBefore = Session::query()
-            ->where('student_id', $this->studentMember->id)
-            ->whereNull('mentor_id')
-            ->whereNull('cancelled_datetime')
-            ->count();
-
-        $this->service->cancelSession(
-            $session->id,
-            'Unable to conduct session on this date.',
-            $this->mentorAccount,
-        );
-
-        $this->assertSame($pendingBefore, Session::query()
-            ->where('student_id', $this->studentMember->id)
-            ->whereNull('mentor_id')
-            ->whereNull('cancelled_datetime')
-            ->count());
-    }
-
-    #[Test]
-    public function cancel_session_sends_notifications_to_student_and_mentor(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        $this->assertTrue($this->service->cancelSession(
-            $session->id,
-            'Unable to conduct session on this date.',
-            $this->mentorAccount,
-        ));
-
-        Notification::assertSentTo($this->studentAccount, MentoringSessionCancelledStudentNotification::class);
-        Notification::assertSentTo($this->mentorAccount, MentoringSessionCancelledMentorNotification::class);
-    }
-
-    #[Test]
-    public function cancel_session_by_student_marks_session_as_cancelled(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'cancelled_datetime' => null,
-        ]);
-
-        $this->assertTrue($this->service->cancelSession($session->id, 'Unable to attend.', $this->studentAccount));
-
-        $this->assertNotNull($session->fresh()->cancelled_datetime);
-    }
-
-    #[Test]
-    public function cancel_session_by_student_inserts_cancel_reason_record_with_student_id(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-        ]);
-
-        $reason = 'Student has a prior commitment.';
-
-        $this->service->cancelSession($session->id, $reason, $this->studentAccount);
-
-        $this->assertDatabaseHas('cancel_reason', [
-            'sesh_id' => $session->id,
-            'sesh_type' => 'ME',
-            'reason' => $reason,
-            'reason_by' => $this->studentMember->id,
-        ], 'cts');
-    }
-
-    #[Test]
-    public function cancel_session_by_student_does_not_create_a_new_pending_session_request(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'rts_id' => 42,
-            'position' => 'EGLL_APP',
-            'progress_sheet_id' => 7,
-            'student_id' => $this->studentMember->id,
-            'student_rating' => 3,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-        ]);
-
-        $pendingBefore = Session::query()
-            ->where('student_id', $this->studentMember->id)
-            ->whereNull('mentor_id')
-            ->whereNull('cancelled_datetime')
-            ->count();
-
-        $this->service->cancelSession(
-            $session->id,
-            'Unable to attend.',
-            $this->studentAccount,
-        );
-
-        $this->assertSame($pendingBefore, Session::query()
-            ->where('student_id', $this->studentMember->id)
-            ->whereNull('mentor_id')
-            ->whereNull('cancelled_datetime')
-            ->count());
-    }
-
-    #[Test]
-    public function cancel_session_by_student_sends_correct_notifications(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        $this->assertTrue($this->service->cancelSession(
-            $session->id,
-            'Unable to attend.',
-            $this->studentAccount,
-        ));
-
-        Notification::assertSentTo($this->mentorAccount, MentoringSessionCancelledByStudentNotification::class);
-        Notification::assertSentTo($this->studentAccount, MentoringSessionCancelledStudentConfirmationNotification::class);
-        Notification::assertNotSentTo($this->studentAccount, MentoringSessionCancelledStudentNotification::class);
-        Notification::assertNotSentTo($this->mentorAccount, MentoringSessionCancelledMentorNotification::class);
-    }
-
-    #[Test]
-    public function reallocate_session_updates_mentor_id(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        $newMentorAccount = Account::factory()->create();
-        $newMentorMember = Member::factory()->forAccount($newMentorAccount)->create();
-
-        $trainingPosition = TrainingPosition::factory()->create([
-            'category' => 'S3 Training',
-            'cts_positions' => ['EGLL_APP'],
-        ]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $newMentorAccount->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $trainingPosition->id,
-            'created_by' => $newMentorAccount->id,
-        ]);
-
-        $this->assertTrue($this->service->reallocateSession(
-            $session->id,
-            $newMentorAccount->id,
-            $this->mentorAccount,
-            'Mentor is unavailable due to prior commitments.',
-        ));
-
-        $session->refresh();
-
-        $this->assertSame($newMentorMember->id, $session->mentor_id);
-        $this->assertSame('10:00:00', Carbon::parse($session->taken_from)->format('H:i:s'));
-        $this->assertSame('12:00:00', Carbon::parse($session->taken_to)->format('H:i:s'));
-        $this->assertNotNull($session->taken_time);
-    }
-
-    #[Test]
-    public function reallocate_session_sends_notifications_to_all_parties(): void
-    {
-        Notification::fake();
-
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        $newMentorAccount = Account::factory()->create();
-        Member::factory()->forAccount($newMentorAccount)->create();
-
-        $trainingPosition = TrainingPosition::factory()->create([
-            'category' => 'S3 Training',
-            'cts_positions' => ['EGLL_APP'],
-        ]);
-
-        MentorTrainingPosition::create([
-            'account_id' => $newMentorAccount->id,
-            'mentorable_type' => TrainingPosition::class,
-            'mentorable_id' => $trainingPosition->id,
-            'created_by' => $newMentorAccount->id,
-        ]);
-
-        $reason = 'Mentor is unavailable due to prior commitments.';
-
-        $this->assertTrue($this->service->reallocateSession(
-            $session->id,
-            $newMentorAccount->id,
-            $this->mentorAccount,
-            $reason,
-        ));
-
-        Notification::assertSentTo($this->studentAccount, MentoringSessionReallocatedStudentNotification::class);
-        Notification::assertSentTo($this->mentorAccount, MentoringSessionReallocatedOldMentorNotification::class);
-        Notification::assertSentTo($newMentorAccount, MentoringSessionReallocatedNewMentorNotification::class);
-    }
-
-    #[Test]
-    public function reallocate_session_sends_student_notification_with_new_mentor_name(): void
-    {
-        Notification::fake();
-
         $oldMentorAccount = Account::factory()->create([
             'name_first' => 'Jamie',
             'name_last' => 'Mentor',
@@ -1249,7 +838,7 @@ class MentoringSessionsServiceTest extends TestCase
             'name_first' => 'Sam',
             'name_last' => 'Newmentor',
         ]);
-        Member::factory()->forAccount($newMentorAccount)->create();
+        $newMentorMember = Member::factory()->forAccount($newMentorAccount)->create();
 
         $trainingPosition = TrainingPosition::factory()->create([
             'category' => 'S3 Training',
@@ -1263,13 +852,22 @@ class MentoringSessionsServiceTest extends TestCase
             'created_by' => $newMentorAccount->id,
         ]);
 
-        $this->service->reallocateSession(
+        $this->assertTrue($this->service->reallocateSession(
             $session->id,
             $newMentorAccount->id,
             $oldMentorAccount,
             'Mentor is unavailable due to prior commitments.',
-        );
+        ));
 
+        $session->refresh();
+
+        $this->assertSame($newMentorMember->id, $session->mentor_id);
+        $this->assertSame('10:00:00', Carbon::parse($session->taken_from)->format('H:i:s'));
+        $this->assertSame('12:00:00', Carbon::parse($session->taken_to)->format('H:i:s'));
+        $this->assertNotNull($session->taken_time);
+
+        Notification::assertSentTo($oldMentorAccount, MentoringSessionReallocatedOldMentorNotification::class);
+        Notification::assertSentTo($newMentorAccount, MentoringSessionReallocatedNewMentorNotification::class);
         Notification::assertSentTo(
             $this->studentAccount,
             MentoringSessionReallocatedStudentNotification::class,
@@ -1283,7 +881,7 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function check_for_overlapping_bookings_returns_null_when_no_overlap(): void
+    public function check_for_overlapping_bookings_finds_overlapping_sessions_unless_ignored(): void
     {
         $session = Session::factory()->create([
             'student_id' => $this->studentMember->id,
@@ -1293,31 +891,15 @@ class MentoringSessionsServiceTest extends TestCase
             'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
             'taken_from' => '10:00:00',
             'taken_to' => '12:00:00',
+            'cancelled_datetime' => null,
         ]);
 
-        $result = $this->service->checkForOverlappingBookings(
+        $this->assertNull($this->service->checkForOverlappingBookings(
             'EGLL_APP',
             Carbon::tomorrow()->format('Y-m-d'),
             '14:00',
             '16:00',
-        );
-
-        $this->assertNull($result);
-    }
-
-    #[Test]
-    public function check_for_overlapping_bookings_returns_session_when_overlap_exists(): void
-    {
-        Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'cancelled_datetime' => null,
-        ]);
+        ));
 
         $result = $this->service->checkForOverlappingBookings(
             'EGLL_APP',
@@ -1329,6 +911,14 @@ class MentoringSessionsServiceTest extends TestCase
         $this->assertInstanceOf(Session::class, $result);
         $this->assertSame('10:00:00', $result->taken_from);
         $this->assertSame('12:00:00', $result->taken_to);
+
+        $this->assertNull($this->service->checkForOverlappingBookings(
+            'EGLL_APP',
+            Carbon::tomorrow()->format('Y-m-d'),
+            '11:00',
+            '13:00',
+            $session->id,
+        ));
     }
 
     #[Test]
@@ -1366,7 +956,7 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function check_for_overlapping_bookings_returns_exam_when_overlap_exists(): void
+    public function check_for_overlapping_bookings_returns_exam_unless_a_session_also_overlaps(): void
     {
         ExamBooking::factory()->create([
             'position_1' => 'EGLL_APP',
@@ -1387,36 +977,8 @@ class MentoringSessionsServiceTest extends TestCase
         $this->assertInstanceOf(ExamBooking::class, $result);
         $this->assertSame('10:00:00', $result->taken_from);
         $this->assertSame('12:00:00', $result->taken_to);
-    }
 
-    #[Test]
-    public function check_for_overlapping_bookings_ignores_session_when_ignore_id_is_provided(): void
-    {
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'cancelled_datetime' => null,
-        ]);
-
-        $result = $this->service->checkForOverlappingBookings(
-            'EGLL_APP',
-            Carbon::tomorrow()->format('Y-m-d'),
-            '11:00',
-            '13:00',
-            $session->id,
-        );
-
-        $this->assertNull($result);
-    }
-
-    #[Test]
-    public function check_for_overlapping_bookings_returns_session_when_both_session_and_exam_overlap(): void
-    {
+        // When both a session and an exam overlap, the session is returned.
         Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'position' => 'EGLL_APP',
@@ -1428,27 +990,16 @@ class MentoringSessionsServiceTest extends TestCase
             'cancelled_datetime' => null,
         ]);
 
-        ExamBooking::factory()->create([
-            'position_1' => 'EGLL_APP',
-            'taken' => 1,
-            'finished' => ExamBooking::NOT_FINISHED_FLAG,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
-
-        $result = $this->service->checkForOverlappingBookings(
+        $this->assertInstanceOf(Session::class, $this->service->checkForOverlappingBookings(
             'EGLL_APP',
             Carbon::tomorrow()->format('Y-m-d'),
             '11:00',
             '13:00',
-        );
-
-        $this->assertInstanceOf(Session::class, $result);
+        ));
     }
 
     #[Test]
-    public function find_overlapping_booking_for_session_returns_null_when_no_overlap(): void
+    public function find_overlapping_booking_for_session_returns_overlapping_session_or_null(): void
     {
         $session = Session::factory()->create([
             'student_id' => $this->studentMember->id,
@@ -1460,23 +1011,7 @@ class MentoringSessionsServiceTest extends TestCase
             'taken_to' => '12:00:00',
         ]);
 
-        $result = $this->service->findOverlappingBookingForSession($session);
-
-        $this->assertNull($result);
-    }
-
-    #[Test]
-    public function find_overlapping_booking_for_session_returns_overlapping_session(): void
-    {
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-        ]);
+        $this->assertNull($this->service->findOverlappingBookingForSession($session));
 
         Session::factory()->create([
             'student_id' => $this->studentMember->id,
@@ -1524,7 +1059,7 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function get_mentor_sessions_for_date_returns_accepted_sessions_for_that_mentor(): void
+    public function get_mentor_sessions_for_date_returns_accepted_non_cancelled_sessions_for_that_mentor(): void
     {
         $date = Carbon::tomorrow()->format('Y-m-d');
 
@@ -1562,6 +1097,18 @@ class MentoringSessionsServiceTest extends TestCase
             'cancelled_datetime' => null,
         ]);
 
+        // Cancelled sessions are excluded.
+        Session::factory()->create([
+            'student_id' => $this->studentMember->id,
+            'position' => 'EGLL_APP',
+            'mentor_id' => $this->mentorMember->id,
+            'taken' => 1,
+            'taken_date' => $date,
+            'taken_from' => '08:00:00',
+            'taken_to' => '09:00:00',
+            'cancelled_datetime' => now(),
+        ]);
+
         $sessions = $this->service->getMentorSessionsForDate($this->mentorMember->id, $date);
 
         $this->assertCount(2, $sessions);
@@ -1570,54 +1117,9 @@ class MentoringSessionsServiceTest extends TestCase
     }
 
     #[Test]
-    public function get_mentor_sessions_for_date_excludes_cancelled_sessions(): void
+    public function check_for_mentor_overlapping_session_matches_only_the_mentors_overlapping_sessions(): void
     {
-        $date = Carbon::tomorrow()->format('Y-m-d');
-
-        Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => $date,
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'cancelled_datetime' => now(),
-        ]);
-
-        $sessions = $this->service->getMentorSessionsForDate($this->mentorMember->id, $date);
-
-        $this->assertCount(0, $sessions);
-    }
-
-    #[Test]
-    public function check_for_mentor_overlapping_session_returns_null_when_no_overlap(): void
-    {
-        Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'cancelled_datetime' => null,
-        ]);
-
-        $result = $this->service->checkForMentorOverlappingSession(
-            $this->mentorMember->id,
-            Carbon::tomorrow()->format('Y-m-d'),
-            '14:00',
-            '16:00',
-        );
-
-        $this->assertNull($result);
-    }
-
-    #[Test]
-    public function check_for_mentor_overlapping_session_returns_session_when_overlap_exists_on_any_position(): void
-    {
-        Session::factory()->create([
+        $session = Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'position' => 'EGKK_TWR',
             'mentor_id' => $this->mentorMember->id,
@@ -1628,6 +1130,14 @@ class MentoringSessionsServiceTest extends TestCase
             'cancelled_datetime' => null,
         ]);
 
+        $this->assertNull($this->service->checkForMentorOverlappingSession(
+            $this->mentorMember->id,
+            Carbon::tomorrow()->format('Y-m-d'),
+            '14:00',
+            '16:00',
+        ));
+
+        // Overlap on any position.
         $result = $this->service->checkForMentorOverlappingSession(
             $this->mentorMember->id,
             Carbon::tomorrow()->format('Y-m-d'),
@@ -1637,57 +1147,36 @@ class MentoringSessionsServiceTest extends TestCase
 
         $this->assertInstanceOf(Session::class, $result);
         $this->assertSame('EGKK_TWR', $result->position);
-    }
 
-    #[Test]
-    public function check_for_mentor_overlapping_session_ignores_session_when_ignore_id_is_provided(): void
-    {
-        $session = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'position' => 'EGLL_APP',
-            'mentor_id' => $this->mentorMember->id,
-            'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
-            'taken_from' => '10:00:00',
-            'taken_to' => '12:00:00',
-            'cancelled_datetime' => null,
-        ]);
-
-        $result = $this->service->checkForMentorOverlappingSession(
+        $this->assertNull($this->service->checkForMentorOverlappingSession(
             $this->mentorMember->id,
             Carbon::tomorrow()->format('Y-m-d'),
             '11:00',
             '13:00',
             $session->id,
-        );
+        ));
 
-        $this->assertNull($result);
-    }
-
-    #[Test]
-    public function check_for_mentor_overlapping_session_ignores_other_mentors(): void
-    {
+        // Sessions of other mentors are ignored.
         $otherMentor = Member::factory()->create();
+        $otherDate = Carbon::tomorrow()->addDay()->format('Y-m-d');
 
         Session::factory()->create([
             'student_id' => $this->studentMember->id,
             'position' => 'EGLL_APP',
             'mentor_id' => $otherMentor->id,
             'taken' => 1,
-            'taken_date' => Carbon::tomorrow()->format('Y-m-d'),
+            'taken_date' => $otherDate,
             'taken_from' => '10:00:00',
             'taken_to' => '12:00:00',
             'cancelled_datetime' => null,
         ]);
 
-        $result = $this->service->checkForMentorOverlappingSession(
+        $this->assertNull($this->service->checkForMentorOverlappingSession(
             $this->mentorMember->id,
-            Carbon::tomorrow()->format('Y-m-d'),
+            $otherDate,
             '11:00',
             '13:00',
-        );
-
-        $this->assertNull($result);
+        ));
     }
 
     #[Test]

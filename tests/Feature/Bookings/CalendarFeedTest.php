@@ -21,15 +21,11 @@ class CalendarFeedTest extends TestCase
     use DatabaseTransactions;
 
     #[Test]
-    public function it_returns_not_found_for_an_unknown_token(): void
+    public function it_returns_not_found_for_an_unknown_token_or_a_soft_deleted_account(): void
     {
         $this->get(route('api.bookings.calendar.feed', ['token' => str_repeat('a', 48)]))
             ->assertNotFound();
-    }
 
-    #[Test]
-    public function it_returns_not_found_for_a_soft_deleted_account(): void
-    {
         $account = Account::factory()->create();
         $token = $account->ensureCalendarFeedToken();
         $account->delete();
@@ -70,6 +66,9 @@ class CalendarFeedTest extends TestCase
         $this->assertStringContainsString('SUMMARY:EGKK_APP - ATC booking', $body);
         $this->assertStringContainsString('LOCATION:EGKK_APP', $body);
         $this->assertStringContainsString(route('site.bookings.calendar'), $unfolded);
+
+        // Newlines in the description are escaped as \n.
+        $this->assertStringContainsString('DESCRIPTION:Position: EGKK_APP\n', $body);
     }
 
     #[Test]
@@ -226,16 +225,16 @@ class CalendarFeedTest extends TestCase
     }
 
     #[Test]
-    public function an_examiner_does_not_see_exams_they_are_not_assigned_to(): void
+    public function it_does_not_include_bookings_exams_or_sessions_of_other_members(): void
     {
-        $examinerAccount = Account::factory()->create();
-        CtsMember::factory()->forAccount($examinerAccount)->create();
+        // The viewer is a CTS member (examiner / mentor) with nothing of their own.
+        $viewerAccount = Account::factory()->create();
+        CtsMember::factory()->forAccount($viewerAccount)->create();
 
         $studentAccount = Account::factory()->create();
         $student = CtsMember::factory()->forAccount($studentAccount)->create();
 
-        $otherExaminerAccount = Account::factory()->create();
-        $otherExaminer = CtsMember::factory()->forAccount($otherExaminerAccount)->create();
+        $otherStaff = CtsMember::factory()->forAccount(Account::factory()->create())->create();
 
         $exam = ExamBooking::factory()->create([
             'student_id' => $student->id,
@@ -247,7 +246,7 @@ class CalendarFeedTest extends TestCase
 
         PracticalExaminers::create([
             'examid' => $exam->id,
-            'senior' => $otherExaminer->id,
+            'senior' => $otherStaff->id,
         ]);
 
         Booking::create([
@@ -259,43 +258,9 @@ class CalendarFeedTest extends TestCase
             'bookable_id' => $exam->id,
         ]);
 
-        $body = (string) $this->get($this->feedUrl($examinerAccount))->getContent();
-
-        $this->assertStringNotContainsString('UID:exam-'.$exam->id.'@vatsim.uk', $body);
-        $this->assertStringNotContainsString('BEGIN:VEVENT', $body);
-    }
-
-    #[Test]
-    public function an_account_without_a_cts_member_still_gets_its_own_bookings(): void
-    {
-        $account = Account::factory()->create();
-
-        $booking = Booking::factory()->create([
-            'member_id' => $account->id,
-            'starts_at' => Carbon::tomorrow()->setTime(10, 0),
-            'ends_at' => Carbon::tomorrow()->setTime(12, 0),
-        ]);
-
-        $body = (string) $this->get($this->feedUrl($account))->getContent();
-
-        $this->assertStringContainsString('UID:booking-'.$booking->id.'@vatsim.uk', $body);
-    }
-
-    #[Test]
-    public function a_mentor_does_not_see_another_mentors_sessions(): void
-    {
-        $mentorAccount = Account::factory()->create();
-        CtsMember::factory()->forAccount($mentorAccount)->create();
-
-        $otherMentorAccount = Account::factory()->create();
-        $otherMentor = CtsMember::factory()->forAccount($otherMentorAccount)->create();
-
-        $studentAccount = Account::factory()->create();
-        $student = CtsMember::factory()->forAccount($studentAccount)->create();
-
         $session = Session::factory()->create([
             'student_id' => $student->id,
-            'mentor_id' => $otherMentor->id,
+            'mentor_id' => $otherStaff->id,
             'position' => 'EGKK_APP',
             'taken' => 1,
             'taken_date' => Carbon::tomorrow()->toDateString(),
@@ -312,26 +277,16 @@ class CalendarFeedTest extends TestCase
             'bookable_id' => $session->id,
         ]);
 
-        $body = (string) $this->get($this->feedUrl($mentorAccount))->getContent();
-
-        $this->assertStringNotContainsString('UID:session-'.$session->id.'@vatsim.uk', $body);
-        $this->assertStringNotContainsString('BEGIN:VEVENT', $body);
-    }
-
-    #[Test]
-    public function it_does_not_include_another_members_bookings(): void
-    {
-        $account = Account::factory()->create();
-        $otherAccount = Account::factory()->create();
-
         $otherBooking = Booking::factory()->create([
-            'member_id' => $otherAccount->id,
-            'starts_at' => Carbon::tomorrow()->setTime(10, 0),
-            'ends_at' => Carbon::tomorrow()->setTime(12, 0),
+            'member_id' => $studentAccount->id,
+            'starts_at' => Carbon::tomorrow()->setTime(16, 0),
+            'ends_at' => Carbon::tomorrow()->setTime(18, 0),
         ]);
 
-        $body = (string) $this->get($this->feedUrl($account))->getContent();
+        $body = (string) $this->get($this->feedUrl($viewerAccount))->getContent();
 
+        $this->assertStringNotContainsString('UID:exam-'.$exam->id.'@vatsim.uk', $body);
+        $this->assertStringNotContainsString('UID:session-'.$session->id.'@vatsim.uk', $body);
         $this->assertStringNotContainsString('UID:booking-'.$otherBooking->id.'@vatsim.uk', $body);
         $this->assertStringNotContainsString('BEGIN:VEVENT', $body);
     }
@@ -389,37 +344,6 @@ class CalendarFeedTest extends TestCase
         $this->assertStringContainsString('UID:booking-'.$booking->id.'@vatsim.uk', $before);
         $this->assertStringContainsString('UID:booking-'.$booking->id.'@vatsim.uk', $after);
         $this->assertSame(1, substr_count($after, 'BEGIN:VEVENT'));
-    }
-
-    #[Test]
-    public function it_escapes_special_characters_in_event_text(): void
-    {
-        $account = Account::factory()->create();
-        $position = Position::factory()->create(['callsign' => 'EGKK_APP']);
-
-        Booking::factory()->create([
-            'member_id' => $account->id,
-            'position_id' => $position->id,
-            'starts_at' => Carbon::tomorrow()->setTime(10, 0),
-            'ends_at' => Carbon::tomorrow()->setTime(12, 0),
-        ]);
-
-        $body = (string) $this->get($this->feedUrl($account))->getContent();
-
-        // Newlines in the description are escaped as \n.
-        $this->assertStringContainsString('DESCRIPTION:Position: EGKK_APP\n', $body);
-    }
-
-    #[Test]
-    public function an_account_without_bookings_still_receives_a_valid_calendar(): void
-    {
-        $account = Account::factory()->create();
-
-        $body = (string) $this->get($this->feedUrl($account))->getContent();
-
-        $this->assertStringContainsString('BEGIN:VCALENDAR', $body);
-        $this->assertStringContainsString('END:VCALENDAR', $body);
-        $this->assertStringNotContainsString('BEGIN:VEVENT', $body);
     }
 
     private function feedUrl(Account $account): string

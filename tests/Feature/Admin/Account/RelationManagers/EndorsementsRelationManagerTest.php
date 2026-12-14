@@ -5,7 +5,6 @@ namespace Tests\Feature\Admin\Account\RelationManagers;
 use App\Filament\Admin\Resources\Accounts\Pages\ViewAccount;
 use App\Filament\Admin\Resources\Accounts\RelationManagers\EndorsementsRelationManager;
 use App\Models\Atc\PositionGroup;
-use App\Models\Mship\Account;
 use App\Models\Mship\Account\Endorsement;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
@@ -13,110 +12,71 @@ use Tests\Feature\Admin\BaseAdminTestCase;
 
 class EndorsementsRelationManagerTest extends BaseAdminTestCase
 {
-    public function test_it_renders()
-    {
-        $this->actingAsSuperUser();
-
-        Livewire::test(EndorsementsRelationManager::class, [
-            'ownerRecord' => Account::factory()->create(),
-            'pageClass' => ViewAccount::class,
-        ])->assertSuccessful();
-    }
-
-    public function test_account_viewer_cannot_revoke_a_permanent_endorsement()
+    public function test_account_viewer_cannot_revoke_or_extend_endorsements()
     {
         $this->actingAsAdminUser(['account.view-insensitive.*']);
 
-        $endorsement = $this->createEndorsement();
+        $permanent = $this->createEndorsement();
+        $temporary = $this->createEndorsement(now()->addDays(7)->toDateString(), $permanent->account_id);
 
         Livewire::test(EndorsementsRelationManager::class, [
-            'ownerRecord' => $endorsement->account,
-            'pageClass' => ViewAccount::class,
-        ])->assertTableActionHidden('revoke', $endorsement);
-
-        $this->assertFalse(Gate::forUser($this->adminUser)->allows('delete', $endorsement));
-        $this->assertNull($endorsement->fresh()->expires_at);
-    }
-
-    public function test_account_viewer_cannot_extend_a_temporary_endorsement()
-    {
-        $this->actingAsAdminUser(['account.view-insensitive.*']);
-
-        $endorsement = $this->createEndorsement(now()->addDays(7)->toDateString());
-
-        Livewire::test(EndorsementsRelationManager::class, [
-            'ownerRecord' => $endorsement->account,
-            'pageClass' => ViewAccount::class,
-        ])->assertTableActionHidden('edit', $endorsement);
-
-        $this->assertFalse(Gate::forUser($this->adminUser)->allows('update', $endorsement));
-    }
-
-    public function test_it_revokes_an_endorsement_with_the_create_permission()
-    {
-        $this->actingAsAdminUser(['endorsement.create.*']);
-
-        $endorsement = $this->createEndorsement(now()->addDays(7)->toDateString());
-
-        Livewire::test(EndorsementsRelationManager::class, [
-            'ownerRecord' => $endorsement->account,
+            'ownerRecord' => $permanent->account,
             'pageClass' => ViewAccount::class,
         ])
-            ->assertTableActionVisible('revoke', $endorsement)
-            ->callTableAction('revoke', $endorsement);
+            ->assertTableActionHidden('revoke', $permanent)
+            ->assertTableActionHidden('edit', $temporary);
 
-        $this->assertTrue($endorsement->fresh()->expires_at->isPast());
+        $this->assertFalse(Gate::forUser($this->adminUser)->allows('delete', $permanent));
+        $this->assertFalse(Gate::forUser($this->adminUser)->allows('update', $temporary));
+        $this->assertNull($permanent->fresh()->expires_at);
     }
 
-    public function test_it_does_not_revoke_without_the_create_permission()
-    {
-        $this->actingAsAdminUser(['endorsement.temporary.edit.*']);
-
-        $endorsement = $this->createEndorsement(now()->addDays(7)->toDateString());
-
-        Livewire::test(EndorsementsRelationManager::class, [
-            'ownerRecord' => $endorsement->account,
-            'pageClass' => ViewAccount::class,
-        ])->assertTableActionHidden('revoke', $endorsement);
-
-        $this->assertTrue($endorsement->fresh()->expires_at->isFuture());
-    }
-
-    public function test_it_extends_a_temporary_endorsement_with_the_temporary_edit_permission()
-    {
-        $this->actingAsAdminUser(['endorsement.temporary.edit.*']);
-
-        $endorsement = $this->createEndorsement(now()->addDays(7)->toDateString());
-        $newExpiry = now()->addDays(30)->toDateString();
-
-        Livewire::test(EndorsementsRelationManager::class, [
-            'ownerRecord' => $endorsement->account,
-            'pageClass' => ViewAccount::class,
-        ])
-            ->assertTableActionVisible('edit', $endorsement)
-            ->callTableAction('edit', $endorsement, ['expires_at' => $newExpiry]);
-
-        $this->assertSame($newExpiry, $endorsement->fresh()->expires_at->toDateString());
-    }
-
-    public function test_it_does_not_extend_without_the_temporary_edit_permission()
+    public function test_create_permission_can_revoke_but_not_extend()
     {
         $this->actingAsAdminUser(['endorsement.create.*']);
 
         $originalExpiry = now()->addDays(7)->toDateString();
         $endorsement = $this->createEndorsement($originalExpiry);
 
-        Livewire::test(EndorsementsRelationManager::class, [
+        $component = Livewire::test(EndorsementsRelationManager::class, [
             'ownerRecord' => $endorsement->account,
             'pageClass' => ViewAccount::class,
-        ])->assertTableActionHidden('edit', $endorsement);
+        ])
+            ->assertTableActionHidden('edit', $endorsement)
+            ->assertTableActionVisible('revoke', $endorsement);
 
         $this->assertSame($originalExpiry, $endorsement->fresh()->expires_at->toDateString());
+
+        $component->callTableAction('revoke', $endorsement);
+
+        $this->assertTrue($endorsement->fresh()->expires_at->isPast());
     }
 
-    private function createEndorsement(?string $expiresAt = null): Endorsement
+    public function test_temporary_edit_permission_can_extend_but_not_revoke()
+    {
+        $this->actingAsAdminUser(['endorsement.temporary.edit.*']);
+
+        $endorsement = $this->createEndorsement(now()->addDays(7)->toDateString());
+        $newExpiry = now()->addDays(30)->toDateString();
+
+        $component = Livewire::test(EndorsementsRelationManager::class, [
+            'ownerRecord' => $endorsement->account,
+            'pageClass' => ViewAccount::class,
+        ])
+            ->assertTableActionHidden('revoke', $endorsement)
+            ->assertTableActionVisible('edit', $endorsement);
+
+        $this->assertTrue($endorsement->fresh()->expires_at->isFuture());
+
+        $component->callTableAction('edit', $endorsement, ['expires_at' => $newExpiry]);
+
+        $this->assertSame($newExpiry, $endorsement->fresh()->expires_at->toDateString());
+    }
+
+    private function createEndorsement(?string $expiresAt = null, ?int $accountId = null): Endorsement
     {
         return Endorsement::factory()->createQuietly([
+            ...($accountId ? ['account_id' => $accountId] : []),
             'endorsable_type' => PositionGroup::class,
             'endorsable_id' => PositionGroup::factory(),
             'expires_at' => $expiresAt,

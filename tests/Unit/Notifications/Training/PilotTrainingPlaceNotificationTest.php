@@ -98,8 +98,9 @@ class PilotTrainingPlaceNotificationTest extends TestCase
     }
 
     #[Test]
-    public function it_renders_the_pilot_offer_view_with_course_name_and_no_atc_wording(): void
+    public function it_renders_pilot_notifications_with_pilot_wording_and_routing(): void
     {
+        // it renders the pilot offer view with course name and no atc wording
         $mail = (new TrainingPlaceOffered($this->offer))->toMail($this->account);
         $html = $this->renderMail($mail);
 
@@ -112,11 +113,8 @@ class PilotTrainingPlaceNotificationTest extends TestCase
         $this->assertStringNotContainsString('ATC Training', $html);
         $this->assertStringNotContainsString('ATC Training Policy', $html);
         $this->assertStringNotContainsString('ATC Training Handbook', $html);
-    }
 
-    #[Test]
-    public function it_renders_the_pilot_offer_rescinded_view(): void
-    {
+        // it renders the pilot offer rescinded view
         $reason = 'Mentor capacity was withdrawn for this course.';
         $mail = (new TrainingPlaceOfferRescinded($this->offer, $reason))->toMail($this->account);
         $html = $this->renderMail($mail);
@@ -126,11 +124,8 @@ class PilotTrainingPlaceNotificationTest extends TestCase
         $this->assertStringContainsString($reason, $html);
         $this->assertStringContainsString('Pilot Training Team', $html);
         $this->assertStringNotContainsString('ATC Training Team', $html);
-    }
 
-    #[Test]
-    public function it_renders_the_pilot_offer_rescinded_and_removed_view_without_roster_wording(): void
-    {
+        // it renders the pilot offer rescinded and removed view without roster wording
         $mail = (new TrainingPlaceOfferRescindedAndRemoved($this->offer, 'Removed by staff'))->toMail($this->account);
         $html = $this->renderMail($mail);
 
@@ -140,11 +135,8 @@ class PilotTrainingPlaceNotificationTest extends TestCase
         $this->assertStringContainsString('home member of the VATSIM UK Division', $html);
         $this->assertStringNotContainsString('UK ATC Roster', $html);
         $this->assertStringNotContainsString('ATC Training', $html);
-    }
 
-    #[Test]
-    public function it_renders_the_pilot_expired_availability_removal_view(): void
-    {
+        // it renders the pilot expired availability removal view
         $mail = (new TrainingPlaceRemovedDueToExpiredAvailability($this->availabilityWarning))->toMail($this->account);
         $html = $this->renderMail($mail);
 
@@ -154,11 +146,8 @@ class PilotTrainingPlaceNotificationTest extends TestCase
         $this->assertStringContainsString(now()->format('d M Y'), $html);
         $this->assertStringNotContainsString('ATC Training Policy', $html);
         $this->assertStringNotContainsString('five-day', $html);
-    }
 
-    #[Test]
-    public function it_renders_the_pilot_fourth_failure_removal_view(): void
-    {
+        // it renders the pilot fourth failure removal view
         $mail = (new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning))->toMail($this->account);
         $html = $this->renderMail($mail);
 
@@ -167,11 +156,8 @@ class PilotTrainingPlaceNotificationTest extends TestCase
         $this->assertStringContainsString('Pilot Training Policy', $html);
         $this->assertStringNotContainsString('ATC Training Policy', $html);
         $this->assertStringNotContainsString('five-day', $html);
-    }
 
-    #[Test]
-    public function it_renders_the_pilot_availability_warning_view_with_seven_day_window(): void
-    {
+        // it renders the pilot availability warning view with seven day window
         $mail = (new AvailabilityWarningCreated($this->availabilityWarning))->toMail($this->account);
         $html = $this->renderMail($mail);
 
@@ -181,11 +167,8 @@ class PilotTrainingPlaceNotificationTest extends TestCase
         $this->assertStringContainsString('Pilot Training team', $html);
         $this->assertStringNotContainsString('ATC Training team', $html);
         $this->assertStringNotContainsString('after five days', $html);
-    }
 
-    #[Test]
-    public function it_routes_pilot_discord_notifications_to_the_configured_pilot_channel(): void
-    {
+        // it routes pilot discord notifications to the configured pilot channel
         $declined = new TrainingPlaceOfferDeclined($this->offer);
         $expired = new TrainingPlaceRemovedDueToExpiredAvailability($this->availabilityWarning);
         $fourth = new TrainingPlaceRemovedDueToFourthAvailabilityFailure($this->availabilityWarning);

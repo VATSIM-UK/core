@@ -57,26 +57,7 @@ class AccountBanTest extends TestCase
     }
 
     #[Test]
-    public function it_applies_local_bans_correctly_via_service()
-    {
-        $reason = Reason::factory()->create();
-
-        $service = new BanAccount($this->account, $reason, $this->privacc,
-            ['ban_internal_note' => 'Testing an internal note.', 'ban_reason_extra' => 'Testing the note to a user.']);
-
-        $service->handle();
-
-        Notification::assertSentTo($this->account, BanCreated::class);
-
-        $this->assertDatabaseHas('mship_account_ban', [
-            'account_id' => $this->account->id,
-            'reason_id' => $reason->id,
-            'reason_extra' => 'Testing the note to a user.',
-        ]);
-    }
-
-    #[Test]
-    public function it_repeals_local_bans_correctly_via_service()
+    public function it_applies_and_repeals_local_bans_correctly_via_service()
     {
         $reason = Reason::factory()->create();
 
@@ -84,6 +65,15 @@ class AccountBanTest extends TestCase
             ['ban_internal_note' => 'Testing an internal note.', 'ban_reason_extra' => 'Testing the note to a user.']);
 
         $banService->handle();
+
+        Notification::assertSentTo($this->account, BanCreated::class);
+
+        $this->assertDatabaseHas('mship_account_ban', [
+            'account_id' => $this->account->id,
+            'reason_id' => $reason->id,
+            'reason_extra' => 'Testing the note to a user.',
+            'repealed_at' => null,
+        ]);
 
         handleService(new RepealBan($banService->getBanInstance()));
 

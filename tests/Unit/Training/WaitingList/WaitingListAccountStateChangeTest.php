@@ -102,21 +102,7 @@ class WaitingListAccountStateChangeTest extends TestCase
     }
 
     #[Test]
-    public function it_should_not_send_notification_when_not_on_list_but_state_changed()
-    {
-        $account = Account::factory()->create();
-        $account->addState(State::findByCode('DIVISION'));
-
-        $event = new AccountAltered($account);
-        (new CheckWaitingListAccountMshipState)->handle($event);
-
-        $this->assertFalse($this->waitingList->includesAccount($account));
-
-        Notification::assertNotSentTo($account, RemovedFromWaitingListNonHomeMember::class);
-    }
-
-    #[Test]
-    public function it_should_remove_from_list_when_user_becomes_inactive_when_altered()
+    public function it_should_remove_and_notify_only_listed_accounts_that_become_inactive()
     {
         $account = Account::factory()->create();
         $account->inactive = false;
@@ -133,18 +119,14 @@ class WaitingListAccountStateChangeTest extends TestCase
         $this->assertFalse($this->waitingList->includesAccount($account));
 
         Notification::assertSentTo($account, RemovedFromWaitingListInactiveAccount::class);
-    }
 
-    #[Test]
-    public function it_should_not_notify_inactive_account_not_on_list()
-    {
-        $account = Account::factory()->create();
-        $account->inactive = true;
-        $account->save();
+        // An inactive account that is not on a list is not notified.
+        $notOnList = Account::factory()->create();
+        $notOnList->inactive = true;
+        $notOnList->save();
 
-        $event = new AccountAltered($account->fresh());
-        (new CheckWaitingListAccountInactivity)->handle($event);
+        (new CheckWaitingListAccountInactivity)->handle(new AccountAltered($notOnList->fresh()));
 
-        Notification::assertNotSentTo($account, RemovedFromWaitingListInactiveAccount::class);
+        Notification::assertNotSentTo($notOnList, RemovedFromWaitingListInactiveAccount::class);
     }
 }

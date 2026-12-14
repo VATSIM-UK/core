@@ -16,25 +16,7 @@ class WaitingListEligibilityPlumbingTest extends TestCase
 {
     use DatabaseTransactions;
 
-    public function test_checks_eligibility_when_command_run_for_user()
-    {
-        Event::fakeFor(function () {
-            $waitingList = WaitingList::factory()->create();
-            $waitingList->addToWaitingList($this->user, $this->privacc);
-
-            Bus::fake();
-
-            $this->artisan('waiting-lists:check-eligibility', [
-                'account' => $this->user->id,
-            ]);
-
-            Bus::assertDispatched(UpdateAccountWaitingListEligibility::class, function ($job) {
-                return $job->account->id === $this->user->id;
-            });
-        }, [AccountAddedToWaitingList::class, FlagAddedToWaitingList::class]);
-    }
-
-    public function test_checks_eligibility_for_each_member_of_list()
+    public function test_checks_eligibility_when_command_run_for_a_user_and_for_all_list_members()
     {
         Event::fakeFor(function () {
             $waitingListA = WaitingList::factory()->create();
@@ -45,11 +27,17 @@ class WaitingListEligibilityPlumbingTest extends TestCase
 
             Bus::fake();
 
-            $this->artisan('waiting-lists:check-eligibility');
+            $this->artisan('waiting-lists:check-eligibility', [
+                'account' => $this->user->id,
+            ]);
 
             Bus::assertDispatched(UpdateAccountWaitingListEligibility::class, function ($job) {
                 return $job->account->id === $this->user->id;
             });
+
+            Bus::fake();
+
+            $this->artisan('waiting-lists:check-eligibility');
 
             Bus::assertDispatched(UpdateAccountWaitingListEligibility::class, function ($job) {
                 return $job->account->id === $this->user->id;

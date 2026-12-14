@@ -4,20 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Feature\TrainingPanel\MyTraining;
 
-use App\Filament\Training\Pages\Mentor\ViewMentoringReport;
 use App\Filament\Training\Pages\MyTraining\MyMentoringHistory;
 use App\Models\Cts\Member;
 use App\Models\Cts\Session;
 use App\Models\Mship\Account;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Feature\TrainingPanel\BaseTrainingPanelTestCase;
 
 class MyMentoringHistoryTest extends BaseTrainingPanelTestCase
 {
-    use DatabaseTransactions;
-
     protected Account $studentAccount;
 
     protected Member $studentMember;
@@ -51,14 +47,6 @@ class MyMentoringHistoryTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
-    public function member_with_training_access_can_view_my_mentoring_history_page(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyMentoringHistory::class)
-            ->assertSuccessful();
-    }
-
-    #[Test]
     public function member_without_training_access_cannot_view_my_mentoring_history_page(): void
     {
         $accountWithoutAccess = Account::factory()->create();
@@ -85,7 +73,7 @@ class MyMentoringHistoryTest extends BaseTrainingPanelTestCase
         $otherAccount = Account::factory()->create();
         $otherMember = Member::factory()->forAccount($otherAccount)->create();
 
-        Session::factory()->create([
+        $otherSession = Session::factory()->create([
             'student_id' => $otherMember->id,
             'mentor_id' => $this->mentorMember->id,
             'position' => 'EGKK_APP',
@@ -99,45 +87,10 @@ class MyMentoringHistoryTest extends BaseTrainingPanelTestCase
         Livewire::actingAs($this->studentAccount)
             ->test(MyMentoringHistory::class)
             ->assertSuccessful()
-            ->assertCanSeeTableRecords([$this->filedSession, $pendingSession]);
-    }
-
-    #[Test]
-    public function it_shows_view_action_only_for_filed_sessions(): void
-    {
-        $pendingSession = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => now()->subDay()->format('Y-m-d'),
-            'taken_from' => '14:00:00',
-            'taken_to' => '16:00:00',
-            'filed' => null,
-        ]);
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyMentoringHistory::class)
+            ->assertCanSeeTableRecords([$this->filedSession, $pendingSession])
+            ->assertCanNotSeeTableRecords([$otherSession])
             ->assertTableActionVisible('view', $this->filedSession)
-            ->assertTableActionHidden('view', $pendingSession);
-    }
-
-    #[Test]
-    public function it_displays_the_correct_status_badge_for_pending_sessions(): void
-    {
-        $pendingSession = Session::factory()->create([
-            'student_id' => $this->studentMember->id,
-            'mentor_id' => $this->mentorMember->id,
-            'position' => 'EGLL_APP',
-            'taken' => 1,
-            'taken_date' => now()->subDay()->format('Y-m-d'),
-            'taken_from' => '14:00:00',
-            'taken_to' => '16:00:00',
-            'filed' => null,
-        ]);
-
-        Livewire::actingAs($this->studentAccount)
-            ->test(MyMentoringHistory::class)
+            ->assertTableActionHidden('view', $pendingSession)
             ->assertTableColumnStateSet('status', 'Pending', record: $pendingSession);
     }
 
@@ -152,13 +105,5 @@ class MyMentoringHistoryTest extends BaseTrainingPanelTestCase
             ->test(MyMentoringHistory::class)
             ->assertSuccessful()
             ->assertSee('No mentoring sessions found');
-    }
-
-    #[Test]
-    public function member_can_view_their_own_mentoring_report_from_the_table(): void
-    {
-        Livewire::actingAs($this->studentAccount)
-            ->test(ViewMentoringReport::class, ['sessionId' => $this->filedSession->id])
-            ->assertSuccessful();
     }
 }

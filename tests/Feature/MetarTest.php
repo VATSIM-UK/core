@@ -11,7 +11,7 @@ class MetarTest extends Tests\TestCase
         Cache::flush();
     }
 
-    public function test_it_returns_metar()
+    public function test_it_returns_metar_as_plaintext()
     {
         $metar = 'EGKK 122050Z 21004KT CAVOK 09/02 Q1017';
         Http::fake([
@@ -21,14 +21,6 @@ class MetarTest extends Tests\TestCase
         $response = $this->get(route('api.metar', ['EGKK']));
         $this->assertEquals($metar, $response->content());
         $response->assertHeader('Content-Type', 'text/plain; charset=utf-8');
-    }
-
-    public function test_it_returns_plaintext_when_the_client_prefers_it()
-    {
-        $metar = 'EGKK 122050Z 21004KT CAVOK 09/02 Q1017';
-        Http::fake([
-            'https://metar.vatsim.net/*' => Http::response($metar, 200),
-        ]);
 
         $response = $this->get(route('api.metar', ['EGKK']), ['Accept' => 'text/plain']);
         $this->assertEquals($metar, $response->content());

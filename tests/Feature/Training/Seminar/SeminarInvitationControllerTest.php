@@ -9,15 +9,12 @@ use App\Models\Mship\Account;
 use App\Models\Training\Seminar\Seminar;
 use App\Models\Training\Seminar\SeminarInvitation;
 use App\Models\Training\WaitingList;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 class SeminarInvitationControllerTest extends TestCase
 {
-    use DatabaseTransactions;
-
     private Seminar $seminar;
 
     private Account $student;
@@ -62,25 +59,11 @@ class SeminarInvitationControllerTest extends TestCase
             ->assertOk()
             ->assertViewIs('training.seminar-invitation.result')
             ->assertViewHas('result', 'accepted');
-    }
-
-    #[Test]
-    public function accept_updates_invitation_status_to_attending(): void
-    {
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.accept', $this->invitation->token));
 
         $this->assertEquals(
             SeminarInvitationStatus::Attending,
             $this->invitation->fresh()->status
         );
-    }
-
-    #[Test]
-    public function accept_creates_attendee_record(): void
-    {
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.accept', $this->invitation->token));
 
         $this->assertDatabaseHas('training_seminar_attendees', [
             'seminar_id' => $this->seminar->id,
@@ -90,36 +73,37 @@ class SeminarInvitationControllerTest extends TestCase
     }
 
     #[Test]
-    public function accept_shows_expired_view_when_invitation_expired(): void
+    public function expired_invitation_shows_expired_view_and_is_not_updated(): void
     {
         $this->invitation->update(['expires_at' => now()->subDay()]);
 
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.accept', $this->invitation->token))
-            ->assertOk()
-            ->assertViewIs('training.seminar-invitation.expired');
+        foreach (['accept', 'not-interested', 'cannot-attend'] as $action) {
+            // Accounts created with events faked have no role, so avoid the inactivity check on repeat requests.
+            $this->flushSession();
+
+            $this->actingAs($this->student)
+                ->get(route("mship.waiting-lists.seminar-invitation.{$action}", $this->invitation->token))
+                ->assertOk()
+                ->assertViewIs('training.seminar-invitation.expired');
+
+            $this->assertEquals(
+                SeminarInvitationStatus::Sent,
+                $this->invitation->fresh()->status
+            );
+        }
     }
 
     #[Test]
-    public function accept_returns_404_for_invalid_token(): void
+    public function invalid_token_returns_404(): void
     {
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.accept', 'non-existent-token'))
-            ->assertNotFound();
-    }
+        foreach (['accept', 'not-interested', 'cannot-attend'] as $action) {
+            // Accounts created with events faked have no role, so avoid the inactivity check on repeat requests.
+            $this->flushSession();
 
-    #[Test]
-    public function accept_does_not_update_status_when_expired(): void
-    {
-        $this->invitation->update(['expires_at' => now()->subDay()]);
-
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.accept', $this->invitation->token));
-
-        $this->assertEquals(
-            SeminarInvitationStatus::Sent,
-            $this->invitation->fresh()->status
-        );
+            $this->actingAs($this->student)
+                ->get(route("mship.waiting-lists.seminar-invitation.{$action}", 'non-existent-token'))
+                ->assertNotFound();
+        }
     }
 
     #[Test]
@@ -138,16 +122,27 @@ class SeminarInvitationControllerTest extends TestCase
     }
 
     #[Test]
-    public function another_member_cannot_accept_someone_elses_attending_invitation(): void
+    public function another_member_cannot_respond_to_someone_elses_invitation(): void
     {
+        $anotherMember = Account::factory()->create();
+
+        foreach (['accept', 'not-interested', 'cannot-attend'] as $action) {
+            // Accounts created with events faked have no role, so avoid the inactivity check on repeat requests.
+            $this->flushSession();
+
+            $this->actingAs($anotherMember)
+                ->get(route("mship.waiting-lists.seminar-invitation.{$action}", $this->invitation->token))
+                ->assertForbidden();
+        }
+
         $this->invitation->update([
             'status' => SeminarInvitationStatus::Attending,
             'responded_at' => now(),
         ]);
 
-        $otherMember = Account::factory()->create();
+        $this->flushSession();
 
-        $this->actingAs($otherMember)
+        $this->actingAs($anotherMember)
             ->get(route('mship.waiting-lists.seminar-invitation.accept', $this->invitation->token))
             ->assertForbidden();
     }
@@ -167,37 +162,11 @@ class SeminarInvitationControllerTest extends TestCase
             ->assertOk()
             ->assertViewIs('training.seminar-invitation.result')
             ->assertViewHas('result', 'not_interested');
-    }
-
-    #[Test]
-    public function not_interested_updates_invitation_status(): void
-    {
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.not-interested', $this->invitation->token));
 
         $this->assertEquals(
             SeminarInvitationStatus::NotInterested,
             $this->invitation->fresh()->status
         );
-    }
-
-    #[Test]
-    public function not_interested_shows_expired_view_when_expired(): void
-    {
-        $this->invitation->update(['expires_at' => now()->subDay()]);
-
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.not-interested', $this->invitation->token))
-            ->assertOk()
-            ->assertViewIs('training.seminar-invitation.expired');
-    }
-
-    #[Test]
-    public function not_interested_returns_404_for_invalid_token(): void
-    {
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.not-interested', 'non-existent-token'))
-            ->assertNotFound();
     }
 
     #[Test]
@@ -208,66 +177,10 @@ class SeminarInvitationControllerTest extends TestCase
             ->assertOk()
             ->assertViewIs('training.seminar-invitation.result')
             ->assertViewHas('result', 'cannot_attend');
-    }
-
-    #[Test]
-    public function cannot_attend_updates_invitation_status(): void
-    {
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.cannot-attend', $this->invitation->token));
 
         $this->assertEquals(
             SeminarInvitationStatus::CannotAttend,
             $this->invitation->fresh()->status
         );
-    }
-
-    #[Test]
-    public function cannot_attend_shows_expired_view_when_expired(): void
-    {
-        $this->invitation->update(['expires_at' => now()->subDay()]);
-
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.cannot-attend', $this->invitation->token))
-            ->assertOk()
-            ->assertViewIs('training.seminar-invitation.expired');
-    }
-
-    #[Test]
-    public function cannot_attend_returns_404_for_invalid_token(): void
-    {
-        $this->actingAs($this->student)
-            ->get(route('mship.waiting-lists.seminar-invitation.cannot-attend', 'non-existent-token'))
-            ->assertNotFound();
-    }
-
-    #[Test]
-    public function accept_returns_403_when_not_authenticated_as_owner(): void
-    {
-        $anotherMember = Account::factory()->create();
-
-        $this->actingAs($anotherMember)
-            ->get(route('mship.waiting-lists.seminar-invitation.accept', $this->invitation->token))
-            ->assertForbidden();
-    }
-
-    #[Test]
-    public function not_interested_returns_403_when_not_authenticated_as_owner(): void
-    {
-        $anotherMember = Account::factory()->create();
-
-        $this->actingAs($anotherMember)
-            ->get(route('mship.waiting-lists.seminar-invitation.not-interested', $this->invitation->token))
-            ->assertForbidden();
-    }
-
-    #[Test]
-    public function cannot_attend_returns_403_when_not_authenticated_as_owner(): void
-    {
-        $anotherMember = Account::factory()->create();
-
-        $this->actingAs($anotherMember)
-            ->get(route('mship.waiting-lists.seminar-invitation.cannot-attend', $this->invitation->token))
-            ->assertForbidden();
     }
 }
