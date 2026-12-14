@@ -259,10 +259,11 @@ class UpcomingMentoringExamsTest extends TestCase
     {
         $data = $this->createMentoringBooking(Carbon::tomorrow()->setTime(10, 0), 'EGLL_APP');
 
-        // Pinned to a distinctive value: the factory's default random last name
+        // Pinned to distinctive values: the factory's default random last name
         // (e.g. "Li", "Ho") could coincidentally appear elsewhere on the ~440-line
-        // rendered page and make this assertion flaky.
+        // rendered page and make these assertions flaky.
         $data['mentorAccount']->update(['name_last' => 'Featherstonehaugh']);
+        $data['studentAccount']->update(['name_last' => 'Cholmondeley']);
 
         Livewire::test(Calendar::class)
             ->assertSee('Upcoming mentoring')
