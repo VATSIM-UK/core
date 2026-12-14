@@ -180,7 +180,7 @@ jobs:
 
       - name: Execute Migration Tests
         if: steps.migration-changes.outputs.run == 'true'
-        run: php artisan test --group=migration
+        run: php artisan test --parallel --processes=1 --group=migration
 
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
