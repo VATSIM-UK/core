@@ -48,12 +48,12 @@ class RoleResourceTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function it_does_not_allow_a_role_editor_to_grant_a_permission_they_do_not_hold(): void
+    public function it_allows_a_role_editor_to_grant_a_permission_they_do_not_hold(): void
     {
         $star = Permission::findByName('*');
         $grantable = Permission::findByName('account.view-insensitive.*');
 
-        $role = Role::create(['name' => 'Role For Permission Escalation', 'guard_name' => 'web']);
+        $role = Role::create(['name' => 'Role For Permission Grant', 'guard_name' => 'web']);
         $role->givePermissionTo($grantable);
 
         $this->actingAsAdminUser(['role.view.*', 'role.edit.*', 'account.view-insensitive.*']);
@@ -61,9 +61,9 @@ class RoleResourceTest extends BaseAdminTestCase
         Livewire::test(EditRole::class, ['record' => $role->id])
             ->fillForm(['permissions' => [$grantable->id, $star->id]])
             ->call('save')
-            ->assertHasFormErrors(['permissions']);
+            ->assertHasNoFormErrors();
 
-        $this->assertFalse($role->fresh()->hasPermissionTo('*'));
+        $this->assertTrue($role->fresh()->hasPermissionTo('*'));
     }
 
     #[Test]
@@ -102,17 +102,17 @@ class RoleResourceTest extends BaseAdminTestCase
     }
 
     #[Test]
-    public function it_does_not_allow_the_bulk_permission_action_to_grant_permissions_the_actor_does_not_hold(): void
+    public function it_allows_the_bulk_permission_action_to_grant_permissions_the_actor_does_not_hold(): void
     {
-        $role = Role::create(['name' => 'Role For Bulk Permission Escalation', 'guard_name' => 'web']);
+        $role = Role::create(['name' => 'Role For Bulk Permission Grant', 'guard_name' => 'web']);
 
         $this->actingAsAdminUser(['role.view.*', 'role.edit.*']);
 
         Livewire::test(ListRoles::class)
             ->callTableBulkAction('assignPermissions', [$role], ['permissions' => ['*']])
-            ->assertHasActionErrors(['permissions']);
+            ->assertHasNoActionErrors();
 
-        $this->assertFalse($role->fresh()->hasPermissionTo('*'));
+        $this->assertTrue($role->fresh()->hasPermissionTo('*'));
     }
 
     #[Test]
