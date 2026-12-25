@@ -474,6 +474,40 @@ class MentorPermissionService
     }
 
     /**
+     * Whether the mentor has an upcoming booked session in the training group.
+     */
+    public function hasFutureMentoringSession(Account $account, string $category): bool
+    {
+        $ctsMemberId = DB::connection('cts')
+            ->table('members')
+            ->where('cid', $account->id)
+            ->value('id');
+
+        $callsigns = $this->getAssignedCtsCallsigns($account, $category);
+
+        if ($ctsMemberId === null || empty($callsigns)) {
+            return false;
+        }
+
+        return DB::connection('cts')
+            ->table('sessions')
+            ->where('mentor_id', $ctsMemberId)
+            ->whereIn('position', $callsigns)
+            ->where('taken', 1)
+            ->whereNull('filed')
+            ->whereNull('cancelled_datetime')
+            ->where('noShow', 0)
+            ->where(function ($query) {
+                $query->whereDate('taken_date', '>', now()->toDateString())
+                    ->orWhere(function ($query) {
+                        $query->whereDate('taken_date', now()->toDateString())
+                            ->where('taken_from', '>', now()->toTimeString());
+                    });
+            })
+            ->exists();
+    }
+
+    /**
      * @return array<string, string>
      */
     public function getCtsCallsignToCategoryMap(): array
