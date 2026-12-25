@@ -83,7 +83,7 @@ class MentorInactivityService
                         'assigned_at' => $assignedAt[$category] ?? null,
                         'last_mentored_at' => $this->permissionService->getLastMentoredDate($account, $category),
                     ])
-                    ->filter(fn (array $assignment) => $this->isInactive($assignment['last_mentored_at'], $assignment['assigned_at']));
+                    ->filter(fn (array $assignment) => $this->isInactive($assignment['last_mentored_at'], $assignment['assigned_at']) && ! $this->permissionService->hasFutureMentoringSession($assignment['account'], $assignment['category']));
             })
             ->values();
     }
