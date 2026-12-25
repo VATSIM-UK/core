@@ -50,6 +50,8 @@ class SessionCriteriaTable extends Component implements HasActions, HasForms, Ha
         $fields = ProgSheetField::query()
             ->whereIn('field_id', array_keys($scores))
             ->with('category')
+            ->orderBy('groupId')
+            ->orderBy('field_id')
             ->get();
 
         return $table

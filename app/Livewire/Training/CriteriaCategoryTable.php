@@ -56,6 +56,8 @@ class CriteriaCategoryTable extends Component implements HasActions, HasForms, H
         $fields = ProgSheetField::query()
             ->whereHas('category', fn ($query) => $query->where('catName', $this->categoryName))
             ->whereIn('field_id', array_keys($scores))
+            ->orderBy('groupId')
+            ->orderBy('field_id')
             ->get();
 
         $columns = [

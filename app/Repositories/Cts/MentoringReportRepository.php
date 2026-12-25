@@ -47,6 +47,7 @@ class MentoringReportRepository
             ->where('prog_sheet_id', $session->progress_sheet_id)
             ->where('disabled', '!=', 1)
             ->with('category')
+            ->orderBy('groupId')
             ->orderBy('field_id')
             ->get();
     }
