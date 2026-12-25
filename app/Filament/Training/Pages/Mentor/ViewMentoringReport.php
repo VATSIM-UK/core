@@ -251,7 +251,7 @@ class ViewMentoringReport extends Page implements HasInfolists
         foreach ($groupedSheets as $categoryName => $sheets) {
             $sheetRows = [];
 
-            foreach ($sheets as $index => $sheet) {
+            foreach ($sheets->sortBy(fn ($sheet) => [$sheet->field?->groupId ?? 0, $sheet->field_id])->values() as $index => $sheet) {
                 $uniqueKey = $sheet->field_id ?? $index;
 
                 $previousScore = MentoringReportScores::previousScore($scoreMap, $sheet->field_id, $previousSession);
