@@ -21,6 +21,7 @@ class SyncTheoryExamFromMoodle extends Job implements ShouldQueue
     public function __construct(
         private readonly string $exam,
         private readonly int $quizId,
+        private readonly ?int $startsAt = null,
     ) {}
 
     public function handle(): void
@@ -37,6 +38,7 @@ class SyncTheoryExamFromMoodle extends Job implements ShouldQueue
                     ->where('gi.itemnumber', 0);
             })
             ->where('a.quiz', $this->quizId)
+            ->when($this->startsAt !== null, fn ($query) => $query->where('a.timefinish', '>=', $this->startsAt))
             ->where('a.state', 'finished')
             ->whereNotNull('a.timefinish')
             ->where('a.timefinish', '>', 0)
@@ -92,11 +94,11 @@ class SyncTheoryExamFromMoodle extends Job implements ShouldQueue
             DB::table('training_theory_results')->insertOrIgnore($rows);
         }
 
-        Log::info('Theory exam results synced from Moodle', ['exam' => $this->exam, 'quiz_id' => $this->quizId, 'rows' => count($rows)]);
+        Log::info('Theory exam results synced from Moodle', ['exam' => $this->exam, 'quiz_id' => $this->quizId, 'starts_at' => $this->startsAt, 'rows' => count($rows)]);
     }
 
     protected function logJobContext(): array
     {
-        return ['exam' => $this->exam, 'quiz_id' => $this->quizId];
+        return ['exam' => $this->exam, 'quiz_id' => $this->quizId, 'starts_at' => $this->startsAt];
     }
 }
