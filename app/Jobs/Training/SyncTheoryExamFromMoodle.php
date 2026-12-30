@@ -33,7 +33,7 @@ class SyncTheoryExamFromMoodle extends Job implements ShouldQueue
 
         if ($this->exam === 'S1') {
             // This quiz was previously a mock. A mock may have finished after the switch.
-            $from = config('services.moodle.s1_official_from');
+            $from = config('services.moodle.s1_official_from') ?: '2027-01-01 00:00:00';
             $cutoff = DateTimeImmutable::createFromFormat('Y-m-d H:i:s', (string) $from, new DateTimeZone('UTC'));
 
             if (! $cutoff || $cutoff->format('Y-m-d H:i:s') !== $from) {

@@ -6,6 +6,7 @@ use App\Jobs\Training\SyncTheoryExamFromMoodle;
 use App\Jobs\Training\SyncTheoryResultsFromMoodle;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class SyncTheoryResultsFromMoodleTest extends TestCase
@@ -34,32 +35,31 @@ class SyncTheoryResultsFromMoodleTest extends TestCase
         Queue::assertPushed(SyncTheoryExamFromMoodle::class, fn (SyncTheoryExamFromMoodle $job) => $this->jobHas($job, 'S3', 303));
     }
 
-    public function test_s1_only_imports_attempts_started_from_the_official_cutoff(): void
+    #[TestWith([null, ['F']])]
+    #[TestWith(['', ['F']])]
+    #[TestWith(['2026-12-31 23:59:59', ['P', 'F']])]
+    #[TestWith(['invalid', []])]
+    public function test_s1_only_imports_attempts_started_from_the_official_cutoff(?string $from, array $expected): void
     {
-        config(['services.moodle.database' => DB::getDatabaseName()]);
+        config([
+            'services.moodle.database' => DB::getDatabaseName(),
+            'services.moodle.s1_official_from' => $from,
+        ]);
 
         DB::statement('CREATE TEMPORARY TABLE mdl_user AS SELECT 1 AS id, ? AS username', [$this->user->id]);
         DB::statement('CREATE TEMPORARY TABLE mdl_quiz AS SELECT 3153 AS id, 100 AS grade, 100 AS sumgrades');
         DB::statement("CREATE TEMPORARY TABLE mdl_grade_items AS SELECT 3153 AS iteminstance, 'mod' AS itemtype, 'quiz' AS itemmodule, 0 AS itemnumber, 80 AS gradepass");
         DB::statement('CREATE TEMPORARY TABLE mdl_quiz_attempts (userid INT, quiz INT, state VARCHAR(20), timestart INT, timefinish INT, sumgrades INT)');
 
-        $cutoff = strtotime('2027-01-01 12:00:00 UTC');
+        $cutoff = strtotime('2027-01-01 00:00:00 UTC');
         DB::table('mdl_quiz_attempts')->insert([
             ['userid' => 1, 'quiz' => 3153, 'state' => 'finished', 'timestart' => $cutoff - 1, 'timefinish' => $cutoff + 60, 'sumgrades' => 100],
             ['userid' => 1, 'quiz' => 3153, 'state' => 'finished', 'timestart' => $cutoff, 'timefinish' => $cutoff + 120, 'sumgrades' => 70],
         ]);
 
-        $job = new SyncTheoryExamFromMoodle('S1', 3153);
-        foreach ([null, '', 'invalid'] as $from) {
-            config(['services.moodle.s1_official_from' => $from]);
-            $job->handle();
-            $this->assertFalse($this->user->theoryExamResults()->exists());
-        }
+        (new SyncTheoryExamFromMoodle('S1', 3153))->handle();
 
-        config(['services.moodle.s1_official_from' => '2027-01-01 12:00:00']);
-        $job->handle();
-
-        $this->assertSame(['F'], $this->user->theoryExamResults()->where('exam', 'S1')->pluck('result')->all());
+        $this->assertSame($expected, $this->user->theoryExamResults()->where('exam', 'S1')->orderBy('exam_datetime')->pluck('result')->all());
     }
 
     private function jobHas(SyncTheoryExamFromMoodle $job, string $exam, int $quizId): bool
