@@ -74,6 +74,18 @@ class WaitingListAccountCtsTheoryTest extends TestCase
     }
 
     #[Test]
+    public function a_standard_s2_pass_does_not_satisfy_heathrow_ground(): void
+    {
+        $ground = $this->setupWaitingList('EGLL_GMC');
+
+        $this->createTheoryResult('S2', true);
+        $this->assertFalse($ground->fresh()->theoryExamPassed);
+
+        $this->createTheoryResult('EGLL_GMC', true);
+        $this->assertTrue($ground->fresh()->theoryExamPassed);
+    }
+
+    #[Test]
     public function it_should_detect_when_theory_exam_passed_on_a_pilot_waiting_list()
     {
         $waitingListAccount = $this->setupWaitingList('P1', WaitingList::PILOT_DEPARTMENT);

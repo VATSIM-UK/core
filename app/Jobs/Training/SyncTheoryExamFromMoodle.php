@@ -4,6 +4,8 @@ namespace App\Jobs\Training;
 
 use App\Jobs\Concerns\LogsJobFailure;
 use App\Jobs\Job;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -27,7 +29,21 @@ class SyncTheoryExamFromMoodle extends Job implements ShouldQueue
     {
         $moodle = config('services.moodle.database');
 
-        $attempts = DB::table($moodle.'.mdl_quiz_attempts as a')
+        $query = DB::table($moodle.'.mdl_quiz_attempts as a');
+
+        if ($this->exam === 'S1') {
+            // This quiz was previously a mock. A mock may have finished after the switch.
+            $from = config('services.moodle.s1_official_from');
+            $cutoff = DateTimeImmutable::createFromFormat('Y-m-d H:i:s', (string) $from, new DateTimeZone('UTC'));
+
+            if (! $cutoff || $cutoff->format('Y-m-d H:i:s') !== $from) {
+                return;
+            }
+
+            $query->where('a.timestart', '>=', $cutoff->getTimestamp());
+        }
+
+        $attempts = $query
             ->join($moodle.'.mdl_user as u', 'u.id', '=', 'a.userid')
             ->join($moodle.'.mdl_quiz as q', 'q.id', '=', 'a.quiz')
             ->join($moodle.'.mdl_grade_items as gi', function ($join) {

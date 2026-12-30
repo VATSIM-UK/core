@@ -130,6 +130,7 @@ return [
     'moodle' => [
         'database' => env('MOODLE_DATABASE'),
         'oauth_issuer_id' => env('MOODLE_OAUTH_ISSUER_ID'),
+        's1_official_from' => env('MOODLE_S1_OFFICIAL_FROM'),
 
         /*
         | Moodle quiz IDs for each theory exam level
@@ -137,10 +138,16 @@ return [
         | Each value must be the Moodle quiz ID (mdl_quiz.id) for that exam. If it is left 'null' it won't be synced from moodle.
         */
         'theory_exams' => [
-            'S1' => null,
-            'S2' => null,
-            'S3' => null,
-            'C1' => null,
+            'S1' => 3153, // Former mock exam; requires an official start time.
+            'S2' => 3152,
+            'S3' => env('MOODLE_S3_ENABLED', false) ? 3148 : null,
+            'C1' => env('MOODLE_C1_ENABLED', false) ? 3154 : null,
+
+            // Heathrow S1 (3149) remains under manual TGI control.
+            'EGLL_GMC' => 3150, // S2 GMP/GMC
+            'EGLL_AIR' => 749,
+            'EGLL_APC' => 807,
+
             'P1' => 167, // Theory Content Exam
             'P2' => 170, // Theory Exam
             'P3' => 225, // P3 Theory Exam
