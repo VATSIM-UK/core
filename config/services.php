@@ -137,14 +137,24 @@ return [
         | Each value must be the Moodle quiz ID (mdl_quiz.id) for that exam. If it is left 'null' it won't be synced from moodle.
         */
         'theory_exams' => [
-            'S1' => null,
-            'S2' => null,
-            'S3' => null,
-            'C1' => null,
+            'S1' => 266,
+            'S2' => 265,
+            'S3' => 261,
+            'C1' => 267,
             'P1' => 167, // Theory Content Exam
             'P2' => 170, // Theory Exam
             'P3' => 225, // P3 Theory Exam
             'P4' => 244, // P4 Theory Exam
+        ],
+
+        /*
+        | Earliest date of Moodle attempts to sync for each theory exam level.
+        */
+        'theory_exam_start_dates' => [
+            'S1' => '2026-12-30 00:00:00',
+            'S2' => '2026-12-30 00:00:00',
+            'S3' => '2026-12-30 00:00:00',
+            'C1' => '2026-12-30 00:00:00',
         ],
     ],
 
