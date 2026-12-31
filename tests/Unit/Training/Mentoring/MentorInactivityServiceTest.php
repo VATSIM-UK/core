@@ -126,6 +126,41 @@ class MentorInactivityServiceTest extends TestCase
     }
 
     #[Test]
+    public function it_does_not_flag_a_mentor_with_a_future_session_booked(): void
+    {
+        $mentor = $this->createMentor();
+        $this->assignMentor($mentor, 'S2 Training', ['EGTEST_TWR']);
+        $this->ageMentorAssignment($mentor, now()->subMonths(6)->subDay());
+        $this->createMentoringSession($mentor, 'EGTEST_TWR', now()->subMonths(6)->subDay());
+        $this->createBookedSession($mentor, 'EGTEST_TWR', now()->addDays(3));
+
+        $this->assertCount(0, $this->service->inactiveMentoringAssignments());
+    }
+
+    #[Test]
+    public function it_does_not_flag_a_mentor_with_a_cancelled_future_session(): void
+    {
+        $mentor = $this->createMentor();
+        $this->assignMentor($mentor, 'S2 Training', ['EGTEST_TWR']);
+        $this->ageMentorAssignment($mentor, now()->subMonths(6)->subDay());
+        $this->createMentoringSession($mentor, 'EGTEST_TWR', now()->subMonths(6)->subDay());
+
+        $member = Member::query()->where('cid', $mentor->id)->firstOrFail();
+        Session::factory()->create([
+            'mentor_id' => $member->id,
+            'position' => 'EGTEST_TWR',
+            'taken' => 1,
+            'session_done' => 0,
+            'cancelled_datetime' => now(),
+            'taken_date' => now()->addDays(3)->toDateString(),
+            'taken_from' => '18:00:00',
+            'taken_to' => '19:00:00',
+        ]);
+
+        $this->assertCount(1, $this->service->inactiveMentoringAssignments());
+    }
+
+    #[Test]
     public function it_only_flags_categories_in_which_the_mentor_has_not_mentored(): void
     {
         $mentor = $this->createMentor();
@@ -276,6 +311,22 @@ class MentorInactivityServiceTest extends TestCase
         $this->permissionService->assignToMentorable($mentor, $qualification, Account::factory()->create(), $category);
 
         return $qualification;
+    }
+
+    private function createBookedSession(Account $mentor, string $callsign, \Carbon\Carbon $takenAt): Session
+    {
+        $member = Member::query()->where('cid', $mentor->id)->firstOrFail();
+
+        return Session::factory()->create([
+            'mentor_id' => $member->id,
+            'position' => $callsign,
+            'taken' => 1,
+            'session_done' => 0,
+            'cancelled_datetime' => null,
+            'taken_date' => $takenAt->toDateString(),
+            'taken_from' => '18:00:00',
+            'taken_to' => '19:00:00',
+        ]);
     }
 
     private function createMentoringSession(Account $mentor, string $callsign, \Carbon\Carbon $takenAt): Session
