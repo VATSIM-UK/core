@@ -48,18 +48,18 @@ class SyncTheoryResultsFromMoodleTest extends TestCase
 
     public function test_configures_new_theory_exam_course_ids(): void
     {
-        $this->assertSame(3153, config('services.moodle.theory_exams.S1'));
-        $this->assertSame(3152, config('services.moodle.theory_exams.S2'));
-        $this->assertSame(3148, config('services.moodle.theory_exams.S3'));
-        $this->assertSame(3154, config('services.moodle.theory_exams.C1'));
+        $this->assertSame(266, config('services.moodle.theory_exams.S1'));
+        $this->assertSame(265, config('services.moodle.theory_exams.S2'));
+        $this->assertSame(261, config('services.moodle.theory_exams.S3'));
+        $this->assertSame(267, config('services.moodle.theory_exams.C1'));
     }
 
     public function test_configures_start_dates_for_new_theory_exam_levels(): void
     {
-        $this->assertSame('2026-12-29 00:00:00', config('services.moodle.theory_exam_start_dates.S1'));
-        $this->assertSame('2026-12-29 00:00:00', config('services.moodle.theory_exam_start_dates.S2'));
-        $this->assertSame('2026-12-29 00:00:00', config('services.moodle.theory_exam_start_dates.S3'));
-        $this->assertSame('2026-12-29 00:00:00', config('services.moodle.theory_exam_start_dates.C1'));
+        $this->assertSame('2026-12-30 00:00:00', config('services.moodle.theory_exam_start_dates.S1'));
+        $this->assertSame('2026-12-30 00:00:00', config('services.moodle.theory_exam_start_dates.S2'));
+        $this->assertSame('2026-12-30 00:00:00', config('services.moodle.theory_exam_start_dates.S3'));
+        $this->assertSame('2026-12-30 00:00:00', config('services.moodle.theory_exam_start_dates.C1'));
     }
 
     public function test_only_syncs_moodle_attempts_on_or_after_the_configured_start_date(): void
