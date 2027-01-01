@@ -86,11 +86,14 @@
 					</div>
 					<div class="flex gap-2">
 						<x-filament::input.wrapper class="flex-1">
-							<x-filament::input id="position-search" type="text" wire:model="searchTerm" required autocomplete="off"
-								placeholder="e.g. EGKK or EGKK_APP" />
+							<x-filament::input id="position-search" type="text" wire:model="searchTerm" required minlength="4"
+								autocomplete="off" placeholder="e.g. EGKK or EGKK_APP" />
 						</x-filament::input.wrapper>
 						<x-filament::button type="submit">Check</x-filament::button>
 					</div>
+					@error('searchTerm')
+						<p class="text-xs text-danger-600">{{ $message }}</p>
+					@enderror
 				</form>
 			@endif
 

@@ -12,7 +12,7 @@ class Show extends Component
 {
     public Account $account;
 
-    public ?Roster $roster;
+    public ?Roster $roster = null;
 
     public ?string $searchTerm = null;
 
@@ -29,7 +29,22 @@ class Show extends Component
 
     public function search()
     {
-        $this->positions = Position::real()->where('callsign', 'LIKE', "%{$this->searchTerm}%")->take(10)->get()->all();
+        $this->positions = null;
+
+        $this->validate([
+            'searchTerm' => ['required', 'string', 'min:4'],
+        ]);
+
+        $this->positions = Position::real()
+            ->where('callsign', 'LIKE', "%{$this->searchTerm}%")
+            ->take(10)
+            ->get()
+            ->sortBy(fn (Position $position): array => [
+                $this->roster?->accountCanControl($position) ? 0 : 1,
+                $position->callsign,
+            ])
+            ->values()
+            ->all();
 
         if (empty($this->positions)) {
             $this->searchTerm = null;
