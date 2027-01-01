@@ -108,6 +108,52 @@ class ShowTest extends TestCase
             ->assertSeeTextInOrder(['EGKK_TWR', 'Can control', 'EGKK_APP', 'Cannot control']);
     }
 
+    public function test_orders_search_results_by_can_control_then_alphabetically()
+    {
+        $account = Account::factory()->create();
+        $qualification = Qualification::code('S2')->first();
+        $account->addState(State::findByCode('DIVISION'));
+        $account->addQualification($qualification);
+
+        Roster::create([
+            'account_id' => $account->id,
+        ]);
+
+        Position::factory()->create(['callsign' => 'EGKK_2_TWR', 'type' => Position::TYPE_TOWER]);
+        Position::factory()->create(['callsign' => 'EGKK_1_APP', 'type' => Position::TYPE_APPROACH]);
+        Position::factory()->create(['callsign' => 'EGKK_1_TWR', 'type' => Position::TYPE_TOWER]);
+        Position::factory()->create(['callsign' => 'EGKK_2_APP', 'type' => Position::TYPE_APPROACH]);
+
+        Livewire::test(Show::class, ['account' => $account])
+            ->set('searchTerm', 'EGKK')
+            ->call('search')
+            ->assertSeeTextInOrder([
+                'EGKK_1_TWR', 'Can control',
+                'EGKK_2_TWR', 'Can control',
+                'EGKK_1_APP', 'Cannot control',
+                'EGKK_2_APP', 'Cannot control',
+            ]);
+    }
+
+    public function test_requires_at_least_four_characters_to_search()
+    {
+        $account = Account::factory()->create();
+        $account->addState(State::findByCode('DIVISION'));
+        $account->addQualification(Qualification::code('S2')->first());
+
+        Roster::create([
+            'account_id' => $account->id,
+        ]);
+
+        Position::factory()->create(['callsign' => 'EGKK_TWR', 'type' => Position::TYPE_TOWER]);
+
+        Livewire::test(Show::class, ['account' => $account])
+            ->set('searchTerm', 'EGK')
+            ->call('search')
+            ->assertHasErrors(['searchTerm' => 'min'])
+            ->assertSet('positions', null);
+    }
+
     public function test_shows_roster_restriction_only_when_exists()
     {
         $account = Account::factory()->create();
