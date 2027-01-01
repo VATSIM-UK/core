@@ -34,16 +34,16 @@ class RosterUpdateResource extends Resource
                     DatePicker::make('period_start'),
                     DatePicker::make('period_end'),
                 ]),
-                Section::make('Data')
+                Section::make('Statistics')
                     ->statePath('data')
                     ->columnSpanFull()
                     ->schema([
-                        TextInput::make('meetHourRequirement')->label('Controllers meeting requirement'),
-                        TextInput::make('ganderControllers')->label('Eligible Gander/Oceanic controllers'),
-                        TextInput::make('removeFromRoster')->label('Removed from roster'),
-                        TextInput::make('homeRemovals')->label('Home members removed from roster'),
-                        TextInput::make('visitingAndTransferringRemovals')->label('V/T removed from roster'),
-                        TextInput::make('removeFromWaitingList')->label('Removed from waiting lists')
+                        TextInput::make('roster_size_before_removal')->label('On the roster before removal'),
+                        TextInput::make('roster_size_after_removal')->label('On the roster after removal'),
+                        TextInput::make('removed_from_roster')->label('Removed from roster'),
+                        TextInput::make('home_members_removed')->label('Home members removed from roster'),
+                        TextInput::make('visiting_and_transferring_removed')->label('V/T removed from roster'),
+                        TextInput::make('removed_from_waiting_lists')->label('Removed from waiting lists')
                             ->formatStateUsing(fn ($state) => collect($state)->map(function ($value, $key) {
                                 $waitingList = WaitingList::withTrashed()->where('id', '=', $key)?->first();
 

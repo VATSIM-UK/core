@@ -95,7 +95,7 @@ class UpdateRoster extends Command
         $removeFromRoster = Roster::withoutGlobalScopes()
             ->whereNotIn('account_id', $rosterMembers);
 
-        $homeRemovals = $removeFromRoster->whereHas('account', function ($query) {
+        $homeRemovals = (clone $removeFromRoster)->whereHas('account', function ($query) {
             $query->whereHas('states', function ($query) {
                 $query
                     ->join('roster', 'mship_account_state.account_id', '=', 'roster.account_id')
@@ -104,7 +104,7 @@ class UpdateRoster extends Command
             });
         });
 
-        $visitingAndTransferringRemovals = $removeFromRoster->whereHas('account', function ($query) {
+        $visitingAndTransferringRemovals = (clone $removeFromRoster)->whereHas('account', function ($query) {
             $query->whereHas('states', function ($query) {
                 $query
                     ->join('roster', 'mship_account_state.account_id', '=', 'roster.account_id')
