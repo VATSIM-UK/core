@@ -108,6 +108,10 @@
 			</x-slot>
 		</x-mship.dashboard.card>
 
+		@if ($roster)
+			<x-mship.dashboard.roster-progress :minutes="$quarterlyMinutes" :quarter-end="$quarterEnd" :sessions="$quarterlySessions" />
+		@endif
+
 		<div class="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2 lg:gap-6">
 			<div class="flex flex-col gap-5">
 

@@ -39,9 +39,21 @@ class Management extends \App\Http\Controllers\BaseController
     public function getDashboard()
     {
         $this->setTitle('Dashboard');
+        $data = $this->dashboardViewData();
+
+        if ($data['roster']) {
+            $now = now('UTC');
+            $data['quarterEnd'] = $now->copy()->endOfQuarter();
+            $data['quarterlySessions'] = $this->account->networkDataAtcUk()
+                ->whereBetween('disconnected_at', [$now->copy()->startOfQuarter(), $now])
+                ->where('minutes_online', '>', 0)
+                ->latest('disconnected_at')
+                ->get(['callsign', 'connected_at', 'disconnected_at', 'minutes_online']);
+            $data['quarterlyMinutes'] = (int) $data['quarterlySessions']->sum('minutes_online');
+        }
 
         return $this->viewMake('mship.management.dashboard-beta')
-            ->with($this->dashboardViewData());
+            ->with($data);
     }
 
     /**
