@@ -55,4 +55,48 @@ class TrainingPlaceStatsWidgetTest extends TestCase
             ->assertSee('Waiting Time in Queue')
             ->assertSee('1 day');
     }
+
+    #[Test]
+    public function it_calculates_training_time_using_now_when_the_training_place_is_still_active(): void
+    {
+        $student = Account::factory()->create();
+        $trainingPosition = TrainingPosition::factory()->create();
+
+        $trainingPlace = TrainingPlace::factory()->create([
+            'account_id' => $student->id,
+            'training_position_id' => $trainingPosition->id,
+            'waiting_list_account_id' => null,
+        ]);
+        $trainingPlace->forceFill([
+            'created_at' => now()->subDays(4),
+        ])->save();
+
+        Livewire::test(TrainingPlaceStatsWidget::class, ['trainingPlace' => $trainingPlace->fresh()])
+            ->assertSee('Training Time')
+            ->assertSee('4 days');
+    }
+
+    #[Test]
+    public function it_calculates_training_time_between_created_at_and_deleted_at_when_the_training_place_has_been_deleted(): void
+    {
+        $student = Account::factory()->create();
+        $trainingPosition = TrainingPosition::factory()->create();
+
+        $trainingPlace = TrainingPlace::factory()->create([
+            'account_id' => $student->id,
+            'training_position_id' => $trainingPosition->id,
+            'waiting_list_account_id' => null,
+        ]);
+        $trainingPlace->forceFill([
+            'created_at' => now()->subDays(10),
+            'deleted_at' => now()->subDays(3),
+        ])->save();
+
+        $deletedTrainingPlace = TrainingPlace::withTrashed()->findOrFail($trainingPlace->id);
+
+        Livewire::test(TrainingPlaceStatsWidget::class, ['trainingPlace' => $deletedTrainingPlace])
+            ->assertSee('Training Time')
+            ->assertSee('7 days')
+            ->assertDontSee('10 days');
+    }
 }

@@ -19,7 +19,8 @@ class TrainingPlaceStatsWidget extends BaseWidget
             return [];
         }
 
-        $daysActive = (int) ceil($this->trainingPlace->created_at->diffInRealDays(now()));
+        $trainingEndDate = $this->trainingPlace->deleted_at ?? now();
+        $daysActive = (int) ceil($this->trainingPlace->created_at->diffInRealDays($trainingEndDate));
         $activeTime = "{$daysActive} ".Str::plural('day', $daysActive);
 
         $waitingListAccount = $this->trainingPlace->waitingListAccount;
