@@ -368,6 +368,25 @@ class ListTrainingPlacesTest extends BaseTrainingPanelTestCase
     }
 
     #[Test]
+    public function it_averages_training_time_using_deleted_at_for_inactive_training_places()
+    {
+        $deletedTrainingPlace = $this->createTrainingPlace();
+        $deletedTrainingPlace->forceFill([
+            'created_at' => now()->subDays(10),
+            'deleted_at' => now()->subDays(3),
+        ])->saveQuietly();
+
+        Livewire::actingAs($this->privacc)
+            ->test(ListTrainingPlaces::class)
+            ->searchTable((string) $deletedTrainingPlace->account_id)
+            ->filterTable('trashed', false)
+            ->assertCanSeeTableRecords([$deletedTrainingPlace])
+            ->assertSee('Average training time')
+            ->assertSee('7 days')
+            ->assertDontSee('10 days');
+    }
+
+    #[Test]
     public function test_trashed_filter()
     {
         $activeTrainingPlace = $this->createTrainingPlace();

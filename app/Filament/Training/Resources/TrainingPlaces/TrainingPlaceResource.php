@@ -185,7 +185,7 @@ class TrainingPlaceResource extends Resource
                             ->using(function (QueryBuilder $query): float {
                                 $alias = (new TrainingPlace)->getTable();
                                 $clone = clone $query;
-                                $clone->columns = [new Expression("AVG(DATEDIFF(NOW(), `{$alias}`.`created_at`)) as avg_days")];
+                                $clone->columns = [new Expression("AVG(DATEDIFF(COALESCE(`{$alias}`.`deleted_at`, NOW()), `{$alias}`.`created_at`)) as avg_days")];
 
                                 return (float) ($clone->value('avg_days') ?? 0.0);
                             })
