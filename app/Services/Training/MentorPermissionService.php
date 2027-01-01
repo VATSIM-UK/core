@@ -41,11 +41,11 @@ class MentorPermissionService
     ];
 
     public const PILOT_CATEGORY_ROLE_MAP = [
-        'P1 Training' => 'Pilot Mentor',
-        'P2 Training' => 'Pilot Mentor',
-        'P3 Training' => 'Pilot Mentor',
-        'P4 Training' => 'Pilot Mentor',
-        'TFP Training' => 'Pilot Mentor',
+        'P1 Training' => 'P1 Mentor',
+        'P2 Training' => 'P2 Mentor',
+        'P3 Training' => 'P3 Mentor',
+        'P4 Training' => 'P4 Mentor',
+        'TFP Training' => 'TFP Mentor',
     ];
 
     public const ATC_STUDENT_CATEGORY_ROLE_MAP = [
@@ -225,6 +225,12 @@ class MentorPermissionService
 
     public function syncPositionsInCategory(Account $account, string $category, Collection $newIds, Account $actor): void
     {
+        if ($newIds->isEmpty()) {
+            $this->revokeFromCategory($account, $category);
+
+            return;
+        }
+
         $modelClass = $this->getModelClassForCategory($category);
 
         $currentPermissions = MentorTrainingPosition::where('account_id', $account->id)
@@ -272,7 +278,7 @@ class MentorPermissionService
             return;
         }
 
-        $categoriesSharingRole = array_keys(array_filter(array_merge(self::ATC_CATEGORY_ROLE_MAP, self::PILOT_CATEGORY_ROLE_MAP), fn ($role) => $role === $roleName));
+        $categoriesSharingRole = array_keys(self::ATC_CATEGORY_ROLE_MAP + self::PILOT_CATEGORY_ROLE_MAP, $roleName, true);
 
         $hasMentorPermissionsForRole = MentorTrainingPosition::where('account_id', $account->id)
             ->get()
@@ -292,16 +298,14 @@ class MentorPermissionService
                     'category' => $category,
                 ]);
             }
-        } else {
-            if ($account->hasRole($roleName)) {
-                $account->removeRole($roleName);
+        } elseif ($account->hasRole($roleName)) {
+            $account->removeRole($roleName);
 
-                Log::info('Mentor role removed', [
-                    'account_id' => $account->id,
-                    'role' => $roleName,
-                    'category' => $category,
-                ]);
-            }
+            Log::info('Mentor role removed', [
+                'account_id' => $account->id,
+                'role' => $roleName,
+                'category' => $category,
+            ]);
         }
     }
 
