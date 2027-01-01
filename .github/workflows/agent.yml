@@ -55,7 +55,7 @@ jobs:
           JSON
 
       - name: Open Code Review Action
-        uses: alibaba/open-code-review@a4057fb8d401866eeb54b7317802fcff27d78b5c # v1.15.1
+        uses: alibaba/open-code-review@fcc59d0f86d7ea7249d9678eb3efa71327c42576 # v1.15.5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           llm_url: "https://opencode.ai/zen/go/v1"
