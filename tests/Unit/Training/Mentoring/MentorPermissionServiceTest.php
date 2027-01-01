@@ -83,7 +83,40 @@ class MentorPermissionServiceTest extends TestCase
             'status' => PositionValidationStatusEnum::Mentor->value,
         ], 'cts');
 
-        $this->assertTrue($mentor->fresh()->hasRole('Pilot Mentor'));
+        $this->assertTrue($mentor->fresh()->hasRole('P1 Mentor'));
+    }
+
+    #[Test]
+    public function category_mentor_roles_are_independent_across_pilot_categories(): void
+    {
+        $mentor = $this->createAccountWithMember();
+        CtsPosition::firstOrCreate(['callsign' => 'P3_CMEL(A)']);
+        CtsPosition::firstOrCreate(['callsign' => 'P4_ATPL(A)']);
+        CtsPosition::firstOrCreate(['callsign' => 'TFP']);
+        CtsPosition::firstOrCreate(['callsign' => 'TFP_FLIGHT']);
+        $atpl = $this->getOrCreateQualification('ATPL');
+
+        $this->service->assignToMentorable($mentor, $this->getOrCreateQualification('CMEL'), $this->user, 'P3 Training');
+        $this->assertTrue($mentor->fresh()->hasRole('P3 Mentor'));
+        $this->assertFalse($mentor->fresh()->hasRole('P4 Mentor'));
+
+        $this->service->syncPositionsInCategory($mentor, 'P4 Training', collect([$atpl->id]), $this->user);
+        $this->assertTrue($mentor->fresh()->hasAllRoles(['P3 Mentor', 'P4 Mentor']));
+
+        $this->service->syncPositionsInCategory($mentor, 'P4 Training', collect(), $this->user);
+        $this->assertFalse($mentor->fresh()->hasRole('P4 Mentor'));
+        $this->assertTrue($mentor->fresh()->hasRole('P3 Mentor'));
+
+        $this->service->assignToMentorable($mentor, $this->getOrCreateQualification('TFP'), $this->user, 'TFP Training');
+        $this->assertTrue($mentor->fresh()->hasAllRoles(['P3 Mentor', 'TFP Mentor']));
+        $this->assertFalse($mentor->fresh()->hasAnyRole(['P1 Mentor', 'P2 Mentor', 'P4 Mentor']));
+
+        $this->service->revokeFromCategory($mentor, 'P3 Training');
+        $this->assertFalse($mentor->fresh()->hasRole('P3 Mentor'));
+        $this->assertTrue($mentor->fresh()->hasRole('TFP Mentor'));
+
+        $this->service->revokeFromCategory($mentor, 'TFP Training');
+        $this->assertFalse($mentor->fresh()->hasRole('TFP Mentor'));
     }
 
     #[Test]
@@ -120,7 +153,8 @@ class MentorPermissionServiceTest extends TestCase
 
         $this->assertSame(['TFP_FLIGHT'], $this->service->getCtsCallsignsForMentorable($qualification));
         $this->assertSame(['TFP'], $this->service->getCtsMentorCallsignsForMentorable($qualification));
-        $this->assertTrue($mentor->fresh()->hasRole('Pilot Mentor'));
+        $this->assertTrue($mentor->fresh()->hasRole('TFP Mentor'));
+        $this->assertFalse($mentor->fresh()->hasAnyRole(['P1 Mentor', 'P2 Mentor', 'P3 Mentor', 'P4 Mentor']));
     }
 
     #[Test]

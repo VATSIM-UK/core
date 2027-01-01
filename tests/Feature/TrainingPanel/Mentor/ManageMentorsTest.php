@@ -280,7 +280,37 @@ class ManageMentorsTest extends BaseTrainingPanelTestCase
             'status' => PositionValidationStatusEnum::Mentor->value,
         ], 'cts');
 
-        $this->assertTrue($target->fresh()->hasRole('Pilot Mentor'));
+        $this->assertTrue($target->fresh()->hasRole('P1 Mentor'));
+    }
+
+    #[Test]
+    public function adding_and_bulk_removing_p4_mentors_updates_the_category_role(): void
+    {
+        $this->panelUser->givePermissionTo(['training.mentors.view.pilot', 'training.mentors.manage.pilot']);
+        CtsPosition::firstOrCreate(['callsign' => 'P4_ATPL(A)']);
+        $atpl = $this->getOrCreateQualification('ATPL');
+        $mentors = Account::factory()->count(2)->create();
+        foreach ($mentors as $mentor) {
+            Member::factory()->create(['cid' => $mentor->id]);
+        }
+
+        $page = Livewire::actingAs($this->panelUser)
+            ->test(ManageMentors::class, ['category' => 'P4 Training'])
+            ->callTableAction('addMentor', data: [
+                'account_ids' => $mentors->modelKeys(),
+                'position_ids' => [$atpl->id],
+            ])
+            ->assertHasNoTableActionErrors();
+
+        foreach ($mentors as $mentor) {
+            $this->assertTrue($mentor->fresh()->hasRole('P4 Mentor'));
+        }
+
+        $page->callTableBulkAction('bulkRemove', $mentors)->assertHasNoTableActionErrors();
+
+        foreach ($mentors as $mentor) {
+            $this->assertFalse($mentor->fresh()->hasRole('P4 Mentor'));
+        }
     }
 
     #[Test]
